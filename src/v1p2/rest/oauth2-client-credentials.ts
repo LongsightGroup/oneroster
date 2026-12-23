@@ -156,8 +156,7 @@ async function fetchAccessToken(
   let body: unknown;
   try {
     body = JSON.parse(responseText);
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return err(authenticationError("token_invalid"));
   }
   const parsed = parseTokenResponse(body, scopes);
@@ -232,8 +231,7 @@ function isHttpsUrl(value: string): boolean {
   try {
     const url = new URL(value);
     return url.protocol === "https:" && url.username === "" && url.password === "";
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return false;
   }
 }

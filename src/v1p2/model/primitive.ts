@@ -90,8 +90,7 @@ export function parseOneRosterV1p2UriAt(
     if (parsedUri.href.length === 0) {
       return invalid("payload.invalid_format", path, "Expected an absolute URI.");
     }
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return invalid("payload.invalid_format", path, "Expected an absolute URI.");
   }
   // SAFETY: URL construction above established the absolute URI invariant.

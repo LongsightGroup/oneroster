@@ -270,8 +270,7 @@ function validBaseUrl(value: string): boolean {
       url.hash === "" &&
       url.pathname.replace(/\/$/, "") === oneRosterV1p1BasePath
     );
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return false;
   }
 }
@@ -323,8 +322,8 @@ async function httpError(
     try {
       JSON.parse(await response.text());
       malformed = false;
-    } catch (cause: unknown) {
-      void cause;
+    } catch {
+      // Keep the malformed flag for unreadable or invalid JSON.
     }
   }
   return {

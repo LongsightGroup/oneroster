@@ -154,8 +154,7 @@ function serverUrlFor(origin: string, service: OneRosterV1p2Service): string | u
 function isHttpsUrl(value: string): boolean {
   try {
     return new URL(value).protocol === "https:";
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return false;
   }
 }

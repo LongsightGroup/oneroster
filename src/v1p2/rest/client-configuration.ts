@@ -145,8 +145,7 @@ function isValidServiceUrl(value: unknown): value is string {
       url.search === "" &&
       url.hash === ""
     );
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return false;
   }
 }

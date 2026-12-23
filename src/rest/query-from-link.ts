@@ -21,8 +21,7 @@ export function parseOneRosterRestQueryFromLink<TQuery extends OneRosterRestQuer
   let url: URL;
   try {
     url = new URL(input.link, "https://oneroster.invalid");
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return err(input.paginationError(input.operationId));
   }
 

@@ -281,9 +281,9 @@ export type OneRosterRestRegistryClient<
     TProjection
   >;
 } & {
-  readonly [K in CollectionOperationId<TDefinitions> as CollectMethodNameFor<
-    DefinitionFor<TDefinitions, K>
-  >]: OneRosterRestCollectAllMethod<
+  readonly [
+    K in CollectionOperationId<TDefinitions> as CollectMethodNameFor<DefinitionFor<TDefinitions, K>>
+  ]: OneRosterRestCollectAllMethod<
     DefinitionFor<TDefinitions, K> extends OneRosterRestCollectionDefinition<
       infer TEntity,
       infer _TEnvelopeDiagnostic,
@@ -299,9 +299,11 @@ export type OneRosterRestRegistryClient<
     TProjection
   >;
 } & {
-  readonly [K in EveryCollectionOperationId<TDefinitions> as IterateMethodNameFor<
-    DefinitionFor<TDefinitions, K>
-  >]: OneRosterRestIteratePagesMethod<
+  readonly [
+    K in EveryCollectionOperationId<TDefinitions> as IterateMethodNameFor<
+      DefinitionFor<TDefinitions, K>
+    >
+  ]: OneRosterRestIteratePagesMethod<
     DefinitionFor<TDefinitions, K> extends OneRosterRestCollectionDefinition<
       infer TEntity,
       infer _TEnvelopeDiagnostic,

@@ -207,8 +207,7 @@ async function httpError(
       const parsed = parseOneRosterV1p2StatusInfo(body);
       if (parsed._tag === "ok") statusInfo = parsed.value;
       else malformed = true;
-    } catch (cause: unknown) {
-      void cause;
+    } catch {
       malformed = true;
     }
   } else {

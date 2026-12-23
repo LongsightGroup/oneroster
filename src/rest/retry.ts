@@ -127,8 +127,7 @@ export async function scheduleOneRosterRestRetry(
         ? {}
         : { retryAfterMilliseconds: input.retryAfterMilliseconds }),
     });
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return "stop";
   }
   if (!Number.isFinite(delayMilliseconds) || delayMilliseconds < 0) return "stop";
@@ -156,7 +155,6 @@ async function waitForOneRosterRestRetry(
       settled = true;
       if (timeout !== undefined) clearTimeout(timeout);
       options.signal.removeEventListener("abort", cancel);
-      // oxlint-disable-next-line promise/no-multiple-resolved -- SAFETY: the settled guard permits exactly one completion path.
       resolve(value);
     };
     const cancel = (): void => finish(false);

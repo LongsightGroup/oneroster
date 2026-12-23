@@ -110,8 +110,7 @@ async function routeRequest(
   let authorized: Awaited<ReturnType<OneRosterV1p2ProviderAuthorize>>;
   try {
     authorized = await options.authorize(facts, request.signal);
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return responseForStatus(request.signal.aborted ? 499 : 500);
   }
   if (authorized._tag === "err") return responseForStatus(authorized.error.status);
@@ -131,8 +130,7 @@ async function routeRequest(
   let serviceResult: Awaited<ReturnType<typeof handler>>;
   try {
     serviceResult = await handler(input);
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return responseForStatus(request.signal.aborted ? 499 : 500);
   }
   if (serviceResult._tag === "err") return responseForStatus(serviceResult.error.status);
@@ -263,8 +261,7 @@ function matchPath(pathname: string, operation: OneRosterV1p2Operation): MatchRe
     if (expectedPart.startsWith("{") && expectedPart.endsWith("}")) {
       try {
         parameters[expectedPart.slice(1, -1)] = decodeURIComponent(actualPart);
-      } catch (cause: unknown) {
-        void cause;
+      } catch {
         return { kind: "badPath" };
       }
     } else if (expectedPart !== actualPart) {
@@ -277,8 +274,7 @@ function matchPath(pathname: string, operation: OneRosterV1p2Operation): MatchRe
 function parseRequestUrl(request: Request): URL | undefined {
   try {
     return new URL(request.url);
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return undefined;
   }
 }
@@ -291,16 +287,14 @@ async function parseRequestBody(
   let text: string;
   try {
     text = await request.text();
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return err(undefined);
   }
   if (text.length === 0) return err(undefined);
   let json: unknown;
   try {
     json = JSON.parse(text);
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return err(undefined);
   }
   const parsed = parseBodyCodec(json, codec);

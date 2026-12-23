@@ -38,10 +38,9 @@ import {
 } from "./fixtures/v1p2-provider-harness.js";
 
 // @ts-expect-error A declared complete provider contract must implement every operation method.
-const incompleteGradebookProvider: OneRosterV1p2GradebookProviderService = {
+export const incompleteGradebookProvider: OneRosterV1p2GradebookProviderService = {
   getAllCategories: providerSuccessHandler,
 };
-void incompleteGradebookProvider;
 
 const resourceReadScopes = [
   oneRosterV1p2Scope("resource.readonly"),
@@ -249,7 +248,6 @@ describe("OneRoster 1.2 provider contracts", () => {
     expect(status.status).toBe(422);
     const statusBody = JSON.parse(status.body ?? "{}");
     expect(parseOneRosterV1p2StatusInfo(statusBody["imsx_StatusInfo"])._tag).toBe("ok");
-    void operation;
   });
 
   it("authorizes before body parsing and maps route/query/service failures safely", async () => {
@@ -410,7 +408,3 @@ describe("OneRoster 1.2 provider contracts", () => {
     ).toMatchObject({ _tag: "err", error: { code: "missing_operation" } });
   });
 });
-
-void providerResource;
-void providerSingletonSuccess;
-void resourceReadScopes;

@@ -27,43 +27,45 @@ export function projectedUserExample(): OneRosterV1p2Projected<OneRosterV1p2User
 }
 
 /** Compile-time examples for the known field selector vocabulary. */
-export function projectedFieldTypeExamples(): void {
-  const selected: OneRosterV1p2Projected<OneRosterV1p2User, "givenName" | "familyName"> = {
+export function projectedFieldTypeExamples(): OneRosterV1p2Projected<
+  OneRosterV1p2User,
+  "givenName" | "familyName"
+> {
+  return {
     givenName: "Example",
     familyName: "Learner",
   };
-  void selected;
 }
 
 /** Keep the rejected projection type in a compile-only public API example. */
 export function rejectedProjectionExample(_value: UnknownProjection): void {}
 
 /** Compile-time README-shaped example for a caller-owned Rostering sync. */
-export async function rosteringClientUsageExample(fetch: OneRosterV1p2Fetch): Promise<void> {
+export async function rosteringClientUsageExample(fetch: OneRosterV1p2Fetch) {
   const token = createOneRosterV1p2AccessToken("x");
-  if (token._tag === "err") return;
+  if (token._tag === "err") return undefined;
   const client = createOneRosterV1p2RosteringClient({
     serviceBaseUrls: { rostering: "https://sis.example/ims/oneroster/rostering/v1p2" },
     accessTokenProvider: async () => ok(token.value),
     fetch,
   });
-  if (client._tag === "err") return;
+  if (client._tag === "err") return undefined;
   const filter = createOneRosterV1p2FilterClause("status", "=", "active");
-  if (filter._tag === "err") return;
+  if (filter._tag === "err") return undefined;
   const controller = new AbortController();
   const page = await client.value.getAllUsers({
     query: { limit: 100, filter: filter.value, fields: ["givenName", "familyName"] },
     signal: controller.signal,
   });
-  if (page._tag === "err") return;
+  if (page._tag === "err") return undefined;
   const firstName: string | undefined = page.value.items[0]?.givenName;
-  void firstName;
 
   // @ts-expect-error Rostering projections reject fields outside the User model.
   await client.value.getAllUsers({ query: { fields: ["notAUserField"] } });
   // @ts-expect-error Singleton reads accept fields only, not collection pagination.
   await client.value.getUser("user-example", { query: { limit: 1 } });
   // A real application owns dateLastModified checkpoints and persistence.
+  return firstName;
 }
 
 /** Compile-time example for domain-neutral Gradebook passback and reconciliation. */
@@ -71,31 +73,31 @@ export async function gradebookPassbackUsageExample(
   fetch: OneRosterV1p2Fetch,
   lineItem: OneRosterV1p2LineItem,
   result: OneRosterV1p2Result,
-): Promise<void> {
+) {
   const token = createOneRosterV1p2AccessToken("x");
-  if (token._tag === "err") return;
+  if (token._tag === "err") return undefined;
   const client = createOneRosterV1p2GradebookClient({
     serviceBaseUrls: { gradebook: "https://sis.example/ims/oneroster/gradebook/v1p2" },
     accessTokenProvider: async () => ok(token.value),
     fetch,
   });
-  if (client._tag === "err") return;
+  if (client._tag === "err") return undefined;
   const controller = new AbortController();
 
   // The host resolves class/learner IDs and owns stable IDs and persistence.
   const created = await client.value.postLineItemsForClass("class-example", [lineItem], {
     signal: controller.signal,
   });
-  if (created._tag === "err") return;
+  if (created._tag === "err") return undefined;
   const written = await client.value.putResult(result.sourcedId, result, {
     signal: controller.signal,
   });
-  if (written._tag === "err") return;
+  if (written._tag === "err") return undefined;
   const reconciled = await client.value.getResult(result.sourcedId, {
     signal: controller.signal,
   });
-  if (reconciled._tag === "err") return;
-  void reconciled.value;
+  if (reconciled._tag === "err") return undefined;
+  return reconciled.value;
 }
 
 /** Compile-time example for a Resources relationship read. */

@@ -20,10 +20,12 @@ export type OneRosterCsvFullPackageStatusSummary = {
 
 /** Per-table row counts for a validated full OneRoster CSV package. */
 export type OneRosterCsvFullPackageTableSummary = {
-  readonly [K in
-    | keyof RosteringPackageRecords
-    | keyof GradebookPackageRecords
-    | keyof ResourcesPackageRecords]: number;
+  readonly [
+    K in
+      | keyof RosteringPackageRecords
+      | keyof GradebookPackageRecords
+      | keyof ResourcesPackageRecords
+  ]: number;
 };
 
 /** Grouped row counts for a validated full OneRoster CSV package. */

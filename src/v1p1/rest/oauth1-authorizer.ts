@@ -36,8 +36,7 @@ export function createOneRosterV1p1OAuth1Authorizer(
     try {
       nonce = options.value.nonce();
       timestamp = options.value.clock();
-    } catch (cause: unknown) {
-      void cause;
+    } catch {
       return err(authorizationError("signing_failed"));
     }
     if (
@@ -67,8 +66,7 @@ export function createOneRosterV1p1OAuth1Authorizer(
         options.value.credentials,
         options.value.crypto,
       );
-    } catch (cause: unknown) {
-      void cause;
+    } catch {
       return err(authorizationError(signal.aborted ? "cancelled" : "signing_failed"));
     }
     if (signal.aborted) return err(authorizationError("cancelled"));

@@ -241,8 +241,7 @@ export function createOneRosterRestMechanics<
     if (input.body !== undefined) {
       try {
         body = JSON.stringify(input.body);
-      } catch (cause: unknown) {
-        void cause;
+      } catch {
         return err(
           configuration.errors.payload(input.operation.operationId, [
             { code: "payload.invalid_value", path: "$.body" },
@@ -321,8 +320,8 @@ export function createOneRosterRestMechanics<
           try {
             // oxlint-disable-next-line no-await-in-loop -- SAFETY: release this failed response before the next bounded attempt.
             await response.body?.cancel();
-          } catch (cause: unknown) {
-            void cause;
+          } catch {
+            // Failure to release the response body should not prevent a retry.
           }
           attempt += 1;
           continue;
@@ -360,8 +359,7 @@ export function createOneRosterRestMechanics<
     let json: unknown;
     try {
       json = JSON.parse(text);
-    } catch (cause: unknown) {
-      void cause;
+    } catch {
       return err(configuration.errors.json(input.operation.operationId));
     }
     if (input.responseParser === undefined) {
@@ -525,8 +523,7 @@ async function performOneRosterRestFetchAttempt<TOperation extends OneRosterRest
       ...(input.body === undefined ? {} : { body: input.body }),
       signal: input.signal,
     });
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return {
       _tag: "failure",
       error: configuration.errors.network(input.operation.operationId),

@@ -158,8 +158,7 @@ export async function readOneRosterV1p2Discovery(
   let document: unknown;
   try {
     document = JSON.parse(text);
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return err(discoveryError("malformed_json"));
   }
   return parseDiscoveryDocument(document, options.service);
@@ -386,8 +385,7 @@ function isOrigin(value: string): boolean {
       url.search === "" &&
       url.hash === ""
     );
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return false;
   }
 }
@@ -397,8 +395,7 @@ function isHttpsUrl(value: unknown): value is string {
   try {
     const url = new URL(value);
     return url.protocol === "https:" && url.username === "" && url.password === "";
-  } catch (cause: unknown) {
-    void cause;
+  } catch {
     return false;
   }
 }
