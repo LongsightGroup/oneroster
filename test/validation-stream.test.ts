@@ -40,6 +40,34 @@ describe("streaming full-package checks", () => {
     );
   });
 
+  it("keeps row order across validation batches and a table change after a late manifest", async () => {
+    const users = Array.from({ length: 37 }, (_, i) =>
+      userRow({ sourcedId: `user-${i}`, enabledUser: "invalid" }),
+    );
+    const bytes = zipPackage({
+      "users.csv": usersCsv(users),
+      "orgs.csv": orgsCsv([orgRow({ name: "" })]),
+      "manifest.csv": manifestCsv({
+        modes: new Map([
+          ["users.csv", "bulk"],
+          ["orgs.csv", "bulk"],
+        ]),
+      }),
+    });
+    const issues = await Array.fromAsync(streamOneRosterCsvFullZipDiagnostics(bytes));
+    expect(issues).toMatchObject([
+      ...users.map((_, i) => ({
+        fileName: "users.csv",
+        rowNumber: i + 2,
+        code: "row.invalid_boolean",
+      })),
+      { fileName: "orgs.csv", rowNumber: 2, code: "row.missing_required_value" },
+    ]);
+    expect(await parseAndValidateOneRosterCsvFullZipStream(bytes)).toStrictEqual(
+      parseAndValidateOneRosterCsvFullZip(bytes),
+    );
+  });
+
   it("reports a cross-file score error before unrelated files arrive and cancels on break", async () => {
     const bytes = zipPackage({
       "manifest.csv": manifest,

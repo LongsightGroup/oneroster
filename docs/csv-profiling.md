@@ -1,5 +1,61 @@
 # CSV validation pipeline profile
 
+## Production validation with 16-event batches
+
+Full ZIP validation and diagnostics-only validation use one iterator per available chunk of up to 16 package events. A chunk can contain the manifest, headers, rows, errors and table boundaries. A partial chunk is processed without waiting for the next ZIP piece. Raw package readers retain the 64-event cap. The output iterator still yields up to 32 diagnostics at a time.
+
+The production build was compared with commit `7dd0686` in 32 fresh, sequential Node v24.22.0 processes on an Apple M4 Pro with 48 GiB RAM. Four rounds alternated build and API order. Each pair read the same manifest-first bulk ZIP in 64 KiB reads. The fixtures contain 204,004 and 408,004 data rows. Full validation checked record and index counts, and diagnostics runs required zero issues.
+
+Rates use row count divided by median elapsed time, including the local file read. Peak RSS shows the process high-water mark. Changes compare the two builds within this run.
+
+| Students | API         | Dispatch  | Wall ms |  Rows/s | Rate change | Median peak MiB | Change MiB | Peak range MiB |
+| -------: | ----------- | --------- | ------: | ------: | ----------: | --------------: | ---------: | -------------: |
+|   50,000 | Full        | Per event |   1,053 | 193,691 |           — |           465.3 |          — |        456–479 |
+|   50,000 | Full        | 16        |     969 | 210,545 |       +8.7% |           463.3 |       -2.0 |        461–465 |
+|   50,000 | Diagnostics | Per event |   1,004 | 203,246 |           — |           406.6 |          — |        398–415 |
+|   50,000 | Diagnostics | 16        |     924 | 220,822 |       +8.6% |           355.3 |      -51.2 |        355–357 |
+|  100,000 | Full        | Per event |   2,135 | 191,061 |           — |           751.1 |          — |        750–755 |
+|  100,000 | Full        | 16        |   1,926 | 211,868 |      +10.9% |           738.9 |      -12.1 |        738–740 |
+|  100,000 | Diagnostics | Per event |   2,154 | 189,387 |           — |           527.2 |          — |        525–589 |
+|  100,000 | Diagnostics | 16        |   1,877 | 217,411 |      +14.8% |           551.2 |      +24.0 |        550–553 |
+
+These results apply to valid bulk rosters. Diagnostics at 100,000 students varied more in the baseline (2.03–3.16 s) than with batching (1.85–1.90 s). The 14.8% throughput gain is a comparison of medians across four runs. Median diagnostics peak RSS fell by 51 MiB at 50,000 students and rose by 24 MiB at 100,000. Allow for that variation when estimating capacity.
+
+## Earlier batch-size comparison
+
+**A cap of 16 events gave the best balance in these runs.** It raised throughput by 8–10% across both APIs and roster sizes. Peak memory depended on the workload. At 100,000 students, median peak RSS fell by 13 MiB for full collection and rose by 24 MiB for diagnostics.
+
+The baseline at `7dd0686` emits up to 64 package events per chunk and creates a validation iterator per event. The experimental builds use `Stream.chunks` to create one validation iterator per available chunk, with the package event cap shown below. Chunks can end early at ZIP piece boundaries. No extra input is read to fill them. The output cap stays at 32 diagnostics.
+
+### Throughput and peak memory
+
+Each comparison uses the same generated manifest-first bulk ZIP per size, 64 KiB reads, and fresh sequential Node v24.22.0 processes on an Apple M4 Pro with 48 GiB RAM. The 50,000-student ZIP has 204,004 data rows and the 100,000-student ZIP has 408,004. We rotated configuration order and alternated API order across four rounds at 50,000 students and three at 100,000. The larger run covered 16 and 64. At 50,000 students, 256 gave nearly identical full throughput to 64 and higher diagnostics memory.
+
+Rows/s uses data rows divided by median elapsed time, including the local ZIP read. RSS is the process high-water mark. Changes are relative to the per-event baseline for the same size and API. Each full import checked record and index counts. Diagnostics runs required zero issues.
+
+| Students | API         | Dispatch  | Wall ms |  Rows/s | Rate change | Median peak MiB | Change MiB | Peak range MiB |
+| -------: | ----------- | --------- | ------: | ------: | ----------: | --------------: | ---------: | -------------: |
+|   50,000 | Full        | Per event |   1,066 | 191,382 |           — |           461.3 |          — |        454–475 |
+|   50,000 | Full        | 16        |     965 | 211,359 |      +10.4% |           467.1 |       +5.8 |        461–470 |
+|   50,000 | Full        | 64        |     935 | 218,121 |      +14.0% |           501.2 |      +39.9 |        501–502 |
+|   50,000 | Full        | 256       |     935 | 218,221 |      +14.0% |           501.2 |      +39.9 |        496–502 |
+|   50,000 | Diagnostics | Per event |   1,027 | 198,684 |           — |           409.0 |          — |        400–414 |
+|   50,000 | Diagnostics | 16        |     933 | 218,621 |      +10.0% |           355.2 |      -53.8 |        354–356 |
+|   50,000 | Diagnostics | 64        |     943 | 216,240 |       +8.8% |           452.4 |      +43.4 |        436–469 |
+|   50,000 | Diagnostics | 256       |     910 | 224,146 |      +12.8% |           469.8 |      +60.8 |        469–470 |
+|  100,000 | Full        | Per event |   2,076 | 196,556 |           — |           752.0 |          — |        750–754 |
+|  100,000 | Full        | 16        |   1,914 | 213,134 |       +8.4% |           738.8 |      -13.1 |        739–744 |
+|  100,000 | Full        | 64        |   1,920 | 212,531 |       +8.1% |           752.8 |       +0.9 |        751–758 |
+|  100,000 | Diagnostics | Per event |   2,049 | 199,117 |           — |           526.5 |          — |        524–589 |
+|  100,000 | Diagnostics | 16        |   1,868 | 218,385 |       +9.7% |           550.5 |      +24.0 |        550–551 |
+|  100,000 | Diagnostics | 64        |   1,854 | 220,067 |      +10.5% |           641.4 |     +114.9 |        616–648 |
+
+### Isolating the effect of batching
+
+A separate four-round comparison held both package event caps at 16 on the 50,000-student roster. Only validation dispatch changed. Full throughput rose from 187,088 to 201,415 rows/s (+7.7%), with median peak RSS rising from 452.4 to 461.6 MiB. Diagnostics throughput rose from 194,519 to 213,583 rows/s (+9.8%), with median peak RSS falling from 402.9 to 355.6 MiB.
+
+The diagnostics memory improvement at 50,000 students did not carry over to the larger comparison with the default. At 100,000 students the 16-event diagnostics peaks fell inside the baseline range. These small samples do not establish a consistent reduction in peak memory. Error-heavy files and late manifests may change the trade-off.
+
 ## Tokenization and row normalization
 
 The tokenizer copies contiguous field spans with a slice, joining only across escapes and chunk boundaries. For byte streams, the scanner completes the first line with the incremental decoder, then decodes complete lines in blocks of up to 16 KiB. A malformed block is read again one line at a time to preserve preceding rows and the first error. Oversized lines use the incremental decoder. The 16 KiB block size is not a row limit.
@@ -127,7 +183,7 @@ These are cumulative allocation estimates divided by data rows. Diagnostics-only
 
 ## Earlier batching experiment before the reference changes
 
-The current CSV scanner emits up to 64 package events per chunk. In `validationSteps`, `Stream.flatMap` constructs a separate `Stream.fromIteratorSucceed` for each event. Its limit of 32 applies to emitted diagnostics, so it does not batch input rows.
+The original CSV scanner emitted up to 64 package events per chunk. In that build, `Stream.flatMap` constructed a separate `Stream.fromIteratorSucceed` for each event. The limit of 32 applied to emitted diagnostics and left input rows unbatched.
 
 An isolated build used `Stream.chunks` before `flatMap` and one iterator per existing chunk. That iterator dispatched the manifest and delegated each subsequent event to the same `state.accept` generator. The experiment varied the event cap in `packageRows` between 16, 64 and 256. A chunk could end earlier at a ZIP piece boundary. No read waited for an entire batch to fill.
 

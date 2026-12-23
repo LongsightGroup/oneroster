@@ -314,14 +314,22 @@ function validationSteps(
   retain: boolean,
 ) {
   let state: ReturnType<typeof session> | undefined;
-  const diagnostics = packageRows(source, options, !retain).pipe(
-    Stream.flatMap((part) => {
-      if (part._tag === "manifest") {
-        state = session(part.manifest, options, retain);
-        return Stream.empty;
+  function* acceptChunk(current: ReturnType<typeof session>, parts: readonly PackageRowEvent[]) {
+    for (const part of parts) {
+      if (part._tag !== "manifest") yield* current.accept(part);
+    }
+  }
+
+  // Use the scanner's existing chunks so a partial ZIP piece can report errors immediately.
+  const diagnostics = packageRows(source, options, { earlyErrors: !retain, eventLimit: 16 }).pipe(
+    Stream.chunks,
+    Stream.flatMap((parts) => {
+      if (!state) {
+        const first = parts[0];
+        if (first._tag !== "manifest") return Stream.fail([missingManifestDiagnostic()]);
+        state = session(first.manifest, options, retain);
       }
-      if (!state) return Stream.fail([missingManifestDiagnostic()]);
-      return Stream.fromIteratorSucceed(state.accept(part), 32);
+      return Stream.fromIteratorSucceed(acceptChunk(state, parts), 32);
     }),
   );
   return {

@@ -99,7 +99,7 @@ function tableReader(
 export function packageRows(
   source: ZipSource,
   options: OneRosterCsvPackageOptions,
-  earlyErrors = false,
+  { earlyErrors = false, eventLimit = 64 }: { earlyErrors?: boolean; eventLimit?: number } = {},
 ): Stream.Stream<PackageRowEvent, Diagnostics> {
   return Stream.suspend(() => {
     let manifest: OneRosterManifest | undefined;
@@ -197,7 +197,7 @@ export function packageRows(
         read ??= open(piece.path);
         const events = read(piece);
         if (piece.final) read = undefined;
-        return Stream.fromIteratorSucceed(events, 64);
+        return Stream.fromIteratorSucceed(events, eventLimit);
       }),
       Stream.concat(end),
     );
