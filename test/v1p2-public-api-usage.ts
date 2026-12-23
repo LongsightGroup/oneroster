@@ -161,6 +161,6 @@ export async function providerRequestResponseUsageExample(request: Request): Pro
       ok({ subject: "host-owned-principal", scopes: [] as ReadonlyArray<string> }),
   });
   if (router._tag === "err") return new Response(null, { status: 500 });
-  // Hono, Workers, Deno, and Node applications adapt this standard handler at their boundary.
+  // Node.js, Hono, and Workers applications adapt this standard handler at their boundary.
   return router.value.handle(request);
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Development, CI, and release checks now use Node.js 24. The CSV and REST Web API checks no longer require a Deno installation.
+
 ## [0.3.0] - 2026-07-15
 
 ### Added

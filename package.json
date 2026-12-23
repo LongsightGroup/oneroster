@@ -59,7 +59,7 @@
     "csv:profile": "pnpm run build && node tools/profile-csv.mjs",
     "csv:rostering-cert-check": "pnpm run build && node tools/check-csv-rostering-conformance.mjs",
     "test": "vitest run --passWithNoTests",
-    "test:portability": "pnpm run build && pnpm exec vitest run test/v1p1-portability.test.ts test/v1p2-portability.test.ts && node tools/run-csv-portability.mjs && deno run --allow-read tools/run-csv-portability.mjs && node tools/run-v1p1-portability.mjs && deno run --allow-read tools/run-v1p1-portability.mjs && node tools/run-v1p2-portability.mjs && deno run --allow-read tools/run-v1p2-portability.mjs",
+    "test:portability": "pnpm run build && pnpm exec vitest run test/v1p1-portability.test.ts test/v1p2-portability.test.ts && node tools/run-csv-portability.mjs && node tools/run-v1p1-portability.mjs && node tools/run-v1p2-portability.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

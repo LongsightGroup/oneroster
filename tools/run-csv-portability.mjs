@@ -100,4 +100,4 @@ const malformed = csv.parseCsvBytes(new Uint8Array([255]));
 if (malformed._tag !== "err" || malformed.error.code !== "csv.invalid_utf8")
   throw new Error("CSV UTF-8 diagnostic changed");
 // oxlint-disable-next-line eslint/no-console -- This dev-only check reports its result.
-console.log("CSV Node/Deno Web API portability passed.");
+console.log("CSV Node.js Web API checks passed.");

@@ -179,4 +179,4 @@ const body = await response.json();
 assert(Array.isArray(body.resources) && body.resources.length === 0, "provider JSON failed");
 
 // oxlint-disable-next-line eslint/no-console -- SAFETY: this dev-only runtime lane reports its result.
-console.log("Node/Deno Web API portability passed.");
+console.log("Node.js Web API checks passed.");

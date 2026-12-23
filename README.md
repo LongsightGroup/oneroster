@@ -2,7 +2,7 @@
 
 Parse, validate, and write [OneRoster](https://www.1edtech.org/standards/oneroster) CSV packages. Use versioned clients and provider routes for OneRoster REST APIs.
 
-The package uses standard Web APIs and runs in Node, Deno, Cloudflare Workers, Hono, and browser-compatible bundlers.
+The package targets Node.js 24 and later. It uses standard Web APIs so you can also use it with Cloudflare Workers, Hono, and browser-compatible bundlers.
 
 ## Install
 
@@ -364,9 +364,12 @@ In-memory CSV package APIs return synchronous `Result` values. Streaming ZIP col
 
 ## Development
 
+Use Node.js 24 to match CI and the pnpm version pinned in `package.json`. Run `pnpm install` before running the checks.
+
 ```sh
 pnpm run check    # format, lint, typecheck, tests
 pnpm run build    # emit dist/
+pnpm run test:portability # check the built CSV and REST packages on Node.js
 pnpm run csv:rostering-cert-check # verify all official bulk and delta Rostering cases
 pnpm run csv:benchmark # measure CSV ZIP validation throughput and peak memory
 pnpm run csv:profile # capture CPU and sampled allocation profiles
@@ -374,4 +377,4 @@ pnpm run csv:profile # capture CPU and sampled allocation profiles
 
 See the [CSV validation benchmark](docs/csv-benchmark.md) for the workload, results, and options for custom sizes and ZIP ordering. The [streaming pipeline profile](docs/csv-profiling.md) compares per-row work and batching.
 
-Conformance-oriented checks also include `pnpm run test:portability`, `pnpm run compatibility:v1p1`, `pnpm run csv:rostering-cert-check`, and `pnpm run rest:spec-check`. The CSV and REST specification checks download SHA-pinned official artifacts into ignored `.specs/`.
+Conformance-oriented checks also include `pnpm run compatibility:v1p1`, `pnpm run csv:rostering-cert-check`, and `pnpm run rest:spec-check`. The CSV and REST specification checks download SHA-pinned official artifacts into ignored `.specs/`.

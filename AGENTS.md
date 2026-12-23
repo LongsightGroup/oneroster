@@ -14,7 +14,7 @@ This repository is intended to become the best TypeScript library for faithful, 
 - Published source must be portable ESM.
 - Runtime code in `src/` must not depend on Node-only APIs, Node globals, CommonJS, filesystem access, process globals, Buffer-only APIs, or framework-specific request objects.
 - Prefer Web Platform types and data shapes: `Uint8Array`, `ArrayBuffer`, `ReadableStream`, `Blob`, plain records, and explicit DTOs.
-- The library must be usable from npm ESM consumers, Cloudflare Workers, Hono apps, Deno consumers, browser-compatible bundlers, and test runners.
+- The library must be usable from Node.js 24+ ESM consumers, Cloudflare Workers, Hono apps, browser-compatible bundlers, and test runners.
 - Runtime behavior must not assume a single host platform. Host-specific I/O belongs in examples, adapters, tests, or separate packages.
 
 ## Dependency Policy
