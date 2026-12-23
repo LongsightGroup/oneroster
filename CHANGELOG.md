@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-23
+
+### Changed
+
+- OneRoster 1.1 and 1.2 REST clients now share pagination types and response header parsing. Existing imports, the default limit of 100 items per page, and version-specific pagination errors remain unchanged.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
