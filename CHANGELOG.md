@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- Stream CSV rows, typed records, ZIP entries, and OneRoster package tables from byte streams and async iterables.
+- Validate ZIP packages incrementally with `parseAndValidateOneRosterCsvFullZipStream`, or consume diagnostics as rows arrive with `streamOneRosterCsvFullZipDiagnostics`. Early diagnostics are provisional until archive checks finish.
+- Stream ZIP exports from files, entries, typed packages, database cursors, and async iterables. Discard partial output if an export fails.
+- Added reproducible [CSV benchmarks](docs/csv-benchmark.md) and [pipeline profiles](docs/csv-profiling.md) covering throughput, peak memory, and allocations.
+
 ### Changed
 
+- Adopted Effect 4 internally for REST clients, authentication, pagination, validation, and CSV processing. The public APIs continue to use plain results, promises, and async iterators.
+- Reduced per-row allocations in CSV tokenization, normalization, decoding, and reference checks. Streaming validation now processes up to 16 package events per batch.
+- Updated the runtime dependencies to include `effect` ^4.2.1 and use `fflate` ^0.8.4.
 - Development, CI, and release checks now use Node.js 24. The CSV and REST Web API checks no longer require a Deno installation.
 
 ## [0.3.0] - 2026-07-15
