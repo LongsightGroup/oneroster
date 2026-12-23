@@ -128,8 +128,7 @@ export function createOneRosterV1p2TransportConfiguration(
       return ok({ Authorization: `Bearer ${readOneRosterV1p2BearerValue(tokenResult.value)}` });
     },
     parseHttpError: httpError,
-    parsePageMetadata: (headers, query, operationId) =>
-      parseOneRosterV1p2PageMetadata(headers, query, operationId),
+    parsePageMetadata: parseOneRosterV1p2PageMetadata,
     withQueryOffset,
     queryFromLink: (link, current, fallbackOffset, operationId) =>
       parseOneRosterRestQueryFromLink({

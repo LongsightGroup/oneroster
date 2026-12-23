@@ -153,8 +153,7 @@ export function createOneRosterV1p1TransportConfiguration(
       return authorization;
     },
     parseHttpError: httpError,
-    parsePageMetadata: (headers, query, operationId) =>
-      parseOneRosterV1p1PageMetadata(headers, query, operationId),
+    parsePageMetadata: parseOneRosterV1p1PageMetadata,
     withQueryOffset,
     queryFromLink: (link, current, fallbackOffset, operationId) =>
       parseOneRosterRestQueryFromLink({

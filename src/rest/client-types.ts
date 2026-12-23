@@ -8,10 +8,10 @@ import type {
   OneRosterRestRegistryDiagnostic,
   OneRosterRestSingletonDefinition,
 } from "./client-factory.js";
+import type { OneRosterRestPage } from "./page.js";
 import type {
   OneRosterRestCollectionBounds,
   OneRosterRestIterationBounds,
-  OneRosterRestPage,
   OneRosterRestQuery,
 } from "./transport.js";
 import type {

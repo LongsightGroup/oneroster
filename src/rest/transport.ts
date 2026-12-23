@@ -1,5 +1,5 @@
 import type { Result } from "../result.js";
-import type { OneRosterRestPageMetadata } from "./page.js";
+import type { OneRosterRestPage, OneRosterRestPageParser } from "./page.js";
 import type { OneRosterRestRetryClock, OneRosterRestRetryPolicy } from "./retry.js";
 
 /** The operation shape required by the version-neutral REST mechanics. */
@@ -153,11 +153,7 @@ export interface OneRosterRestMechanicsConfiguration<
     headers: Readonly<Record<string, string>>,
     body: unknown,
   ) => TError;
-  readonly parsePageMetadata: (
-    headers: Headers,
-    query: TQuery | undefined,
-    operationId: string,
-  ) => Result<OneRosterRestPageMetadata, TError>;
+  readonly parsePageMetadata: OneRosterRestPageParser<TQuery, TError>;
   readonly withQueryOffset: (
     query: TQuery | undefined,
     offset: number,
@@ -194,9 +190,4 @@ export interface OneRosterRestMechanics<
     input: OneRosterRestCollectionRequest<TOperation, TQuery, TValue, TDiagnostic> &
       OneRosterRestCollectionBounds,
   ): Promise<Result<ReadonlyArray<TValue>, TError>>;
-}
-
-/** A page returned by the shared transport mechanics. */
-export interface OneRosterRestPage<TValue> extends OneRosterRestPageMetadata {
-  readonly items: ReadonlyArray<TValue>;
 }

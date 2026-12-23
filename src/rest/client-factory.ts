@@ -6,10 +6,10 @@ import {
   type TransportService,
 } from "./transport-service.js";
 import { err, ok, type Result } from "../result.js";
+import type { OneRosterRestPage } from "./page.js";
 import type {
   OneRosterRestMechanicsConfiguration,
   OneRosterRestOperation,
-  OneRosterRestPage,
   OneRosterRestQuery,
 } from "./transport.js";
 import type {

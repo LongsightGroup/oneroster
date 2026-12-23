@@ -11,7 +11,7 @@ import { fromRestResult, isOneRosterRestAbortCause, runRestEffect } from "./effe
 import { err, ok, type Result } from "../result.js";
 import { readRestJson } from "./json.js";
 import { isPositiveBound } from "./query-schema.js";
-import { hasMoreOneRosterRestPage } from "./page.js";
+import { hasMoreOneRosterRestPage, type OneRosterRestPage } from "./page.js";
 import {
   parseOneRosterRestRetryAfter,
   oneRosterRestRetryDelay,
@@ -31,7 +31,6 @@ import {
   type OneRosterRestFetch,
   type OneRosterRestTransportRequest,
   type OneRosterRestTransportResponse,
-  type OneRosterRestPage,
   type OneRosterRestCollectionRequest,
   type OneRosterRestIterationBounds,
   type OneRosterRestCollectionBounds,
