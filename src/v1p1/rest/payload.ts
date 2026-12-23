@@ -1,56 +1,42 @@
-import { ok, type Result } from "../../result.js";
-import type {
-  OneRosterV1p1PayloadDiagnostic,
-  OneRosterV1p1PayloadParser,
-} from "../model/primitive.js";
-import { parseOneRosterV1p1RecordAt, requireOneRosterV1p1Property } from "../model/entity.js";
+import { payloadArray } from "../../rest/payload-schema.js";
+import * as Schema from "effect/Schema";
+import { err, ok } from "../../result.js";
+import { parser, field } from "../model/entity-schema.js";
+import { diagnostic, type OneRosterV1p1PayloadParser } from "../model/primitive.js";
 
-type Diagnostics = ReadonlyArray<OneRosterV1p1PayloadDiagnostic>;
+function envelope<A>(property: string, schema: Schema.Decoder<A>): OneRosterV1p1PayloadParser<A> {
+  const decode = parser(Schema.Struct({ [property]: schema }));
+  return (input, path) => {
+    const result = decode(input, path);
+    if (result._tag === "err") return result;
+    const value = result.value[property];
+    if (value === undefined)
+      return err([
+        diagnostic(
+          "payload.missing_property",
+          `${path}.${property}`,
+          "A required property is missing.",
+        ),
+      ]);
+    return ok(value);
+  };
+}
 
-/** Parse the exact v1.1 collection envelope and return its items. */
+/** Parse a 1.1 collection and return its items. */
 export function createOneRosterV1p1CollectionParser<TEntity>(
   property: string,
-  parser: OneRosterV1p1PayloadParser<TEntity>,
+  parse: OneRosterV1p1PayloadParser<TEntity>,
 ): OneRosterV1p1PayloadParser<ReadonlyArray<TEntity>> {
-  return (input, path) => {
-    const record = parseOneRosterV1p1RecordAt(input, path);
-    if (record._tag === "err") return record;
-    const collection = requireOneRosterV1p1Property(
-      record.value,
-      property,
-      path,
-      (value, nestedPath) => {
-        if (!Array.isArray(value)) return invalid(nestedPath, "Expected a collection array.");
-        const items: Array<TEntity> = [];
-        for (const [index, item] of value.entries()) {
-          const parsed = parser(item, `${nestedPath}[${index}]`);
-          if (parsed._tag === "err") return parsed;
-          items.push(parsed.value);
-        }
-        return ok(items);
-      },
-    );
-    return collection;
-  };
+  return envelope(
+    property,
+    payloadArray(field(parse), "Expected a collection array.", "payload.invalid_value"),
+  );
 }
 
-/** Parse the exact v1.1 singleton envelope and return its entity. */
+/** Parse a 1.1 singleton and return its entity. */
 export function createOneRosterV1p1SingletonParser<TEntity>(
   property: string,
-  parser: OneRosterV1p1PayloadParser<TEntity>,
+  parse: OneRosterV1p1PayloadParser<TEntity>,
 ): OneRosterV1p1PayloadParser<TEntity> {
-  return (input, path) => {
-    const record = parseOneRosterV1p1RecordAt(input, path);
-    if (record._tag === "err") return record;
-    return requireOneRosterV1p1Property(record.value, property, path, parser);
-  };
-}
-
-function invalid<TValue = never>(path: string, message: string): Result<TValue, Diagnostics> {
-  return {
-    _tag: "err",
-    error: [
-      { _tag: "OneRosterV1p1PayloadDiagnostic", code: "payload.invalid_value", path, message },
-    ],
-  };
+  return envelope(property, field(parse));
 }

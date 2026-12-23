@@ -131,6 +131,95 @@ describe("OneRoster 1.2 discovery", () => {
     expect(JSON.stringify(rejected)).not.toContain("untrusted network cause");
   });
 
+  it.each([
+    { field: "info", value: { title: "", version: "1.2" }, code: "invalid_document" },
+    { field: "servers", value: [], code: "wrong_service" },
+    { field: "servers", value: [{ url: 123 }], code: "wrong_service" },
+    {
+      field: "components",
+      value: {
+        securitySchemes: {
+          OAuth2CC: {
+            type: "oauth2",
+            flows: {
+              clientCredentials: { tokenUrl: "https://auth.example/token", scopes: { read: 42 } },
+            },
+          },
+        },
+      },
+      code: "missing_oauth",
+    },
+    { field: "paths", value: { "/users": { get: { operationId: "" } } }, code: "invalid_document" },
+  ])("preserves $code for invalid $field", async ({ field, value, code }) => {
+    const result = await readValidDiscovery({
+      ...createOneRosterV1p2DiscoveryDocument(),
+      [field]: value,
+    });
+    expect(result).toMatchObject({ _tag: "err", error: { code } });
+  });
+
+  it("selects the first supported OAuth scheme and inherits its global scopes", async () => {
+    const result = await readValidDiscovery({
+      ...createOneRosterV1p2DiscoveryDocument(),
+      components: {
+        securitySchemes: {
+          apiKey: { type: "apiKey" },
+          delegated: {
+            type: "oauth2",
+            flows: {
+              clientCredentials: {
+                tokenUrl: "https://auth.example/token",
+                scopes: { read: "Read users" },
+              },
+            },
+          },
+        },
+      },
+      security: [{ apiKey: ["other"] }, { delegated: ["read"] }],
+      paths: { "/users": { get: { operationId: "getAllUsers" } } },
+    });
+    expect(result).toMatchObject({
+      _tag: "ok",
+      value: {
+        tokenEndpoint: "https://auth.example/token",
+        scopes: ["read"],
+        operations: [{ scopes: ["read"] }],
+      },
+    });
+  });
+
+  it("keeps HTTP failures distinct from invalid JSON without exposing response data", async () => {
+    const harness = new OneRosterV1p2FetchHarness([
+      new Response("private body", { status: 503 }),
+      new Response("private body"),
+    ]);
+    const options = {
+      discoveryUrl: "https://sis.example/discovery.json",
+      service: "rostering",
+      fetch: harness.fetch,
+    } as const;
+    const rejected = await readOneRosterV1p2Discovery(options);
+    const malformed = await readOneRosterV1p2Discovery(options);
+    expect(rejected).toMatchObject({ _tag: "err", error: { code: "http_failure", status: 503 } });
+    expect(malformed).toMatchObject({ _tag: "err", error: { code: "malformed_json" } });
+    expect(JSON.stringify([rejected, malformed])).not.toContain("private body");
+    expect(harness.calls).toHaveLength(2);
+  });
+
+  it("maps interruption during a discovery read to cancellation", async () => {
+    const controller = new AbortController();
+    const result = await readOneRosterV1p2Discovery({
+      discoveryUrl: "https://sis.example/discovery.json",
+      service: "rostering",
+      signal: controller.signal,
+      fetch: async () => {
+        controller.abort();
+        throw new DOMException("Cancelled", "AbortError");
+      },
+    });
+    expect(result).toMatchObject({ _tag: "err", error: { code: "cancelled" } });
+  });
+
   it("retains proprietary operations as capabilities without registering them", async () => {
     const document = createOneRosterV1p2DiscoveryDocument();
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the hand-authored fixture has the known OpenAPI object shape.

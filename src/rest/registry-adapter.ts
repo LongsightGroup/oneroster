@@ -35,7 +35,7 @@ export interface OneRosterRestRegistryClientMessages {
 
 /** One inferable policy object for version-specific registry behavior. */
 export interface OneRosterRestRegistryAdapterPolicy {
-  readonly createTransport: (input: unknown) => Result<unknown, unknown>;
+  readonly createConfiguration: (input: unknown) => Result<unknown, unknown>;
   readonly findOperation: (operationId: string) => OneRosterRestOperation | undefined;
   readonly parseQuery: (
     input: unknown,
@@ -66,11 +66,11 @@ type OneRosterRestRegistryAdapterSeams<
 >;
 
 /**
- * Compose query parsing, runtime option validation, transport creation, and
+ * Compose query parsing, runtime option validation, transport configuration, and
  * version-specific registry errors behind one adapter seam.
  */
 export interface OneRosterRestRegistryAdapter<TPolicy extends OneRosterRestRegistryAdapterPolicy> {
-  readonly createTransport: TPolicy["createTransport"];
+  readonly createConfiguration: TPolicy["createConfiguration"];
   readonly findOperation: TPolicy["findOperation"];
   readonly incompleteRegistryError: (
     operationId: string,
@@ -142,7 +142,7 @@ export function createRestRegistryAdapter(
   );
 
   return {
-    createTransport: options.createTransport,
+    createConfiguration: options.createConfiguration,
     findOperation: options.findOperation,
     incompleteRegistryError: errors.incompleteRegistryError,
     singletonPayloadError: errors.singletonPayloadError,

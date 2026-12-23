@@ -347,6 +347,12 @@ describe("OneRoster 1.2 Gradebook client", () => {
       signal: new AbortController().signal,
     });
     expect(empty).toMatchObject({ _tag: "err", error: { _tag: "OneRosterV1p2PayloadError" } });
+    const invalidAndCancelled = await createClient(emptyHarness).postLineItemsForClass(
+      "class-example",
+      [],
+      { signal: controller.signal },
+    );
+    expect(invalidAndCancelled).toEqual(empty);
     expect(emptyHarness.calls).toHaveLength(0);
   });
 });

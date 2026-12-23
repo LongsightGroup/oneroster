@@ -18,11 +18,15 @@ export type OneRosterCsvTableRow = {
   readonly valuesByHeader: Readonly<Record<string, string>>;
 };
 
-/** Normalized raw OneRoster CSV data table before typed row-record parsing. */
-export type OneRosterCsvTable = {
+/** Shared table information available as soon as the header has been read. */
+export type CsvTableHeader = {
   readonly fileName: OneRosterCsvDataFileName;
   readonly manifestMode: OneRosterSuppliedFileMode;
   readonly header: ReadonlyArray<string>;
+};
+
+/** Normalized raw OneRoster CSV data table before typed row-record parsing. */
+export type OneRosterCsvTable = CsvTableHeader & {
   readonly rows: ReadonlyArray<OneRosterCsvTableRow>;
 };
 
@@ -38,41 +42,24 @@ export function parseOneRosterCsvTable(
     return err([packageDiagnosticFromCsv(csv.error)]);
   }
 
-  return normalizeOneRosterCsvTable(csv.value, fileName, manifestMode);
+  const data = normalizeTableData(csv.value, fileName);
+  return data._tag === "err" ? data : ok({ ...data.value, manifestMode });
 }
 
-function normalizeOneRosterCsvTable(
+/** Normalize table contents independently of where the manifest occurs in a ZIP. */
+export function normalizeTableData(
   document: CsvDocument,
   fileName: OneRosterCsvDataFileName,
-  manifestMode: OneRosterSuppliedFileMode,
-): Result<OneRosterCsvTable, readonly OneRosterCsvPackageDiagnostic[]> {
+): Result<Omit<OneRosterCsvTable, "manifestMode">, readonly OneRosterCsvPackageDiagnostic[]> {
   const diagnostics: OneRosterCsvPackageDiagnostic[] = [];
   const header = document.rows[0];
 
-  if (header === undefined) {
-    return err([
-      packageDiagnostic({
-        code: "table.missing_header",
-        message: "OneRoster CSV data files must include a header row.",
-        fileName,
-        rowNumber: 1,
-      }),
-    ]);
-  }
-
+  if (header === undefined) return err([emptyTableDiagnostic(fileName, false)]);
   validateTableHeader(header, fileName, diagnostics);
-
-  if (document.rows.length <= 1) {
-    diagnostics.push(
-      packageDiagnostic({
-        code: "table.missing_data_rows",
-        message: "OneRoster CSV data files must contain at least one data row.",
-        fileName,
-      }),
-    );
-  }
+  if (document.rows.length <= 1) diagnostics.push(emptyTableDiagnostic(fileName, true));
 
   const rows: OneRosterCsvTableRow[] = [];
+  const normalize = tableRowNormalizer(fileName, header);
 
   for (let rowIndex = 1; rowIndex < document.rows.length; rowIndex += 1) {
     const row = document.rows[rowIndex];
@@ -81,21 +68,9 @@ function normalizeOneRosterCsvTable(
       continue;
     }
 
-    if (row.length !== header.length) {
-      diagnostics.push(
-        packageDiagnostic({
-          code: "table.row_width_mismatch",
-          message: "OneRoster CSV data rows must contain the same number of cells as the header.",
-          fileName,
-          rowNumber: rowIndex + 1,
-          expected: header.length,
-          actual: row.length,
-        }),
-      );
-      continue;
-    }
-
-    rows.push(buildOneRosterCsvTableRow(header, row, rowIndex + 1));
+    const normalized = normalize(row, rowIndex + 1);
+    if (normalized._tag === "err") diagnostics.push(normalized.error);
+    else rows.push(normalized.value);
   }
 
   if (diagnostics.length > 0) {
@@ -104,13 +79,32 @@ function normalizeOneRosterCsvTable(
 
   return ok({
     fileName,
-    manifestMode,
     header,
     rows,
   });
 }
 
-function validateTableHeader(
+/** Distinguish an empty file from one with only column names. */
+export function emptyTableDiagnostic(
+  fileName: OneRosterCsvDataFileName,
+  hasHeader: boolean,
+): OneRosterCsvPackageDiagnostic {
+  return hasHeader
+    ? packageDiagnostic({
+        code: "table.missing_data_rows",
+        message: "OneRoster CSV data files must contain at least one data row.",
+        fileName,
+      })
+    : packageDiagnostic({
+        code: "table.missing_header",
+        message: "OneRoster CSV data files must include a header row.",
+        fileName,
+        rowNumber: 1,
+      });
+}
+
+/** Check the raw header before assigning names to cells. */
+export function validateTableHeader(
   header: readonly string[],
   fileName: OneRosterCsvDataFileName,
   diagnostics: OneRosterCsvPackageDiagnostic[],
@@ -148,27 +142,37 @@ function validateTableHeader(
   }
 }
 
-function buildOneRosterCsvTableRow(
-  header: readonly string[],
-  values: readonly string[],
-  rowNumber: number,
-): OneRosterCsvTableRow {
-  const valuesByHeader: Record<string, string> = {};
+/** Prepare the header layout once, retaining independent cell maps for every row. */
+export function tableRowNormalizer(fileName: OneRosterCsvDataFileName, header: readonly string[]) {
+  const shape = Object.fromEntries(header.map((name) => [name, ""]));
+  return (
+    values: readonly string[],
+    rowNumber: number,
+  ): Result<OneRosterCsvTableRow, OneRosterCsvPackageDiagnostic> => {
+    if (values.length !== header.length)
+      return err(
+        packageDiagnostic({
+          code: "table.row_width_mismatch",
+          message: "OneRoster CSV data rows must contain the same number of cells as the header.",
+          fileName,
+          rowNumber,
+          expected: header.length,
+          actual: values.length,
+        }),
+      );
+    const valuesByHeader = { ...shape };
 
-  for (let index = 0; index < header.length; index += 1) {
-    const headerName = header[index];
-    const value = values[index];
+    for (let index = 0; index < header.length; index += 1) {
+      const headerName = header[index];
+      const value = values[index];
 
-    if (headerName === undefined || value === undefined) {
-      throw new Error("OneRoster CSV table row width invariant violated after validation.");
+      if (headerName === undefined || value === undefined) {
+        throw new Error("OneRoster CSV table row width invariant violated after validation.");
+      }
+
+      valuesByHeader[headerName] = value;
     }
 
-    valuesByHeader[headerName] = value;
-  }
-
-  return {
-    rowNumber,
-    values,
-    valuesByHeader,
+    return ok({ rowNumber, values, valuesByHeader });
   };
 }

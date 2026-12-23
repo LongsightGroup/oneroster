@@ -1,7 +1,8 @@
-import {
-  parseOneRosterCsvLayeredPackage,
-  parseOneRosterCsvLayeredZip,
-} from "./one-roster-csv-layered-package.js";
+import type { ZipSource } from "./zip-stream.js";
+import { readZipStream } from "./one-roster-csv-package-stream.js";
+import { runPromiseResult, runSyncResult } from "./effect-result.js";
+import { readPackageZip, readProfile } from "./one-roster-csv-read.js";
+import { parseOneRosterCsvLayeredPackage } from "./one-roster-csv-layered-package.js";
 import { parseGradebookPackageRecords } from "./one-roster-csv-gradebook-tables.js";
 import type { OneRosterCsvGradebookPackage } from "./one-roster-csv-gradebook-types.js";
 import type { OneRosterCsvPackage, OneRosterCsvPackageOptions } from "./one-roster-csv-package.js";
@@ -9,7 +10,7 @@ import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-dia
 import { parseResourcesPackageRecords } from "./one-roster-csv-resources-tables.js";
 import type { OneRosterCsvResourcesPackage } from "./one-roster-csv-resources-types.js";
 import type { OneRosterCsvRosteringPackage } from "./one-roster-csv-rostering-types.js";
-import { ok, type Result } from "./result.js";
+import type { Result } from "./result.js";
 
 export type {
   OneRosterCategoryRecord,
@@ -60,25 +61,36 @@ function parseFullProfileRecords(
   packageValue: OneRosterCsvPackage,
   rosteringPackage: OneRosterCsvRosteringPackage | undefined,
   diagnostics: OneRosterCsvPackageDiagnostic[],
-): {
-  readonly gradebookPackage: OneRosterCsvGradebookPackage;
-  readonly resourcesPackage: OneRosterCsvResourcesPackage;
-} {
+):
+  | {
+      readonly gradebookPackage: OneRosterCsvGradebookPackage;
+      readonly resourcesPackage: OneRosterCsvResourcesPackage;
+    }
+  | undefined {
   const gradebookRecords = parseGradebookPackageRecords(packageValue, diagnostics);
   const resourcesRecords = parseResourcesPackageRecords(packageValue, diagnostics);
-  // SAFETY: failed parses return diagnostics before this composite package is used.
-  const rostering = rosteringPackage!;
+  if (rosteringPackage === undefined) return undefined;
 
   return {
     gradebookPackage: {
-      rosteringPackage: rostering,
+      rosteringPackage,
       ...gradebookRecords,
     },
     resourcesPackage: {
-      rosteringPackage: rostering,
+      rosteringPackage,
       ...resourcesRecords,
     },
   };
+}
+
+/** Parse a streamed OneRoster CSV ZIP archive into all supported typed CSV record layers. */
+export function parseOneRosterCsvFullZipStream(
+  source: ZipSource,
+  options: OneRosterCsvPackageOptions = {},
+): Promise<Result<OneRosterCsvFullPackage, readonly OneRosterCsvPackageDiagnostic[]>> {
+  return runPromiseResult(
+    readProfile(readZipStream(source, options), parseOneRosterCsvFullPackage),
+  );
 }
 
 /** Parse a OneRoster CSV ZIP archive into all supported typed CSV record layers. */
@@ -86,18 +98,12 @@ export function parseOneRosterCsvFullZip(
   bytes: Uint8Array,
   options: OneRosterCsvPackageOptions = {},
 ): Result<OneRosterCsvFullPackage, readonly OneRosterCsvPackageDiagnostic[]> {
-  return parseOneRosterCsvLayeredZip(bytes, options, parseFullProfileRecords);
+  return runSyncResult(readProfile(readPackageZip(bytes, options), parseOneRosterCsvFullPackage));
 }
 
 /** Parse an already-normalized OneRoster CSV package into all supported typed CSV record layers. */
 export function parseOneRosterCsvFullPackage(
   packageValue: OneRosterCsvPackage,
 ): Result<OneRosterCsvFullPackage, readonly OneRosterCsvPackageDiagnostic[]> {
-  const result = parseOneRosterCsvLayeredPackage(packageValue, parseFullProfileRecords);
-
-  if (result._tag === "err") {
-    return result;
-  }
-
-  return ok(result.value);
+  return parseOneRosterCsvLayeredPackage(packageValue, parseFullProfileRecords);
 }

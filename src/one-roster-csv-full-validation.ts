@@ -1,5 +1,12 @@
+import type { ZipSource } from "./zip-stream.js";
+import { collectValidatedZip, zipDiagnostics } from "./one-roster-csv-validation-stream.js";
+import { collectOneRosterCsvResourcesValidation } from "./one-roster-csv-resources-references.js";
+import { collectOneRosterCsvGradebookValidation } from "./one-roster-csv-gradebook-references.js";
+import { collectOneRosterCsvRosteringValidation } from "./one-roster-csv-rostering-references.js";
+import * as Effect from "effect/Effect";
+import { runPromiseResult, runSyncResult } from "./effect-result.js";
+import { readPackageEntries, readPackageZip, readProfile } from "./one-roster-csv-read.js";
 import {
-  collectOneRosterCsvGradebookValidation,
   type OneRosterCsvGradebookValidationState,
   type OneRosterCsvValidatedGradebookPackage,
 } from "./one-roster-csv-gradebook-validation.js";
@@ -13,33 +20,29 @@ import {
 } from "./one-roster-csv-full-resolved.js";
 import {
   parseOneRosterCsvFullPackage,
-  parseOneRosterCsvFullZip,
   type OneRosterCsvFullPackage,
 } from "./one-roster-csv-full.js";
 import { validateOneRosterCsvFullSemanticRules } from "./one-roster-csv-full-semantics.js";
 import {
   oneRosterCsvFilesToZipEntries,
-  parseOneRosterCsvPackageEntries,
   type OneRosterCsvPackageEntriesOptions,
   type OneRosterCsvPackageOptions,
 } from "./one-roster-csv-package.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import { validatedRosteringPackage } from "./one-roster-csv-profile-validator.js";
-import type { OneRosterCsvReferenceValidationOptions } from "./one-roster-csv-record-reference-validation.js";
+import type { OneRosterCsvReferenceValidationOptions } from "./one-roster-csv-reference-options.js";
 import {
-  collectOneRosterCsvResourcesValidation,
   type OneRosterCsvResourcesValidationState,
   type OneRosterCsvValidatedResourcesPackage,
 } from "./one-roster-csv-resources-validation.js";
 import {
-  collectOneRosterCsvRosteringValidation,
   type OneRosterCsvRosteringValidationState,
   type OneRosterCsvValidatedRosteringPackage,
 } from "./one-roster-csv-rostering-validation.js";
-import { err, ok, type Result } from "./result.js";
+import type { Result } from "./result.js";
 import type { ZipEntry } from "./zip.js";
 
-export type { OneRosterCsvReferenceValidationOptions as OneRosterCsvFullValidationOptions } from "./one-roster-csv-record-reference-validation.js";
+export type { OneRosterCsvReferenceValidationOptions as OneRosterCsvFullValidationOptions } from "./one-roster-csv-reference-options.js";
 
 /** Options for parsing and validating full OneRoster CSV ZIP packages. */
 export type OneRosterCsvFullZipValidationOptions = OneRosterCsvPackageOptions &
@@ -52,25 +55,44 @@ export type OneRosterCsvFullPackageValidationOptions = OneRosterCsvFullZipValida
 export type OneRosterCsvFullEntriesValidationOptions = OneRosterCsvPackageEntriesOptions &
   OneRosterCsvReferenceValidationOptions;
 
-/** OneRoster CSV full package that has passed duplicate and reference validation. */
+/** OneRoster CSV full package that has passed duplicate, reference and semantic validation. */
 export type OneRosterCsvValidatedFullPackage = OneRosterCsvResolvedFullPackage & {
   readonly rosteringValidation: OneRosterCsvValidatedRosteringPackage;
   readonly gradebookValidation: OneRosterCsvValidatedGradebookPackage;
   readonly resourcesValidation: OneRosterCsvValidatedResourcesPackage;
 };
 
+/** Parse a streamed OneRoster CSV ZIP archive and validate all supported CSV record layers. */
+export function parseAndValidateOneRosterCsvFullZipStream(
+  source: ZipSource,
+  options: OneRosterCsvFullZipValidationOptions = {},
+): Promise<Result<OneRosterCsvValidatedFullPackage, readonly OneRosterCsvPackageDiagnostic[]>> {
+  return runPromiseResult(
+    Effect.map(collectValidatedZip(source, options), ({ packageValue, validation }) =>
+      buildValidatedPackage(packageValue, validation),
+    ),
+  );
+}
+
+/** Yield diagnostics in arrival order. Consume through EOF to include final archive and package checks. */
+export function streamOneRosterCsvFullZipDiagnostics(
+  source: ZipSource,
+  options: OneRosterCsvFullZipValidationOptions = {},
+): AsyncIterable<OneRosterCsvPackageDiagnostic> {
+  return zipDiagnostics(source, options);
+}
+
 /** Parse a OneRoster CSV ZIP archive and validate all supported CSV record layers. */
 export function parseAndValidateOneRosterCsvFullZip(
   bytes: Uint8Array,
   options: OneRosterCsvFullZipValidationOptions = {},
 ): Result<OneRosterCsvValidatedFullPackage, readonly OneRosterCsvPackageDiagnostic[]> {
-  const parsedPackage = parseOneRosterCsvFullZip(bytes, options);
-
-  if (parsedPackage._tag === "err") {
-    return err(parsedPackage.error);
-  }
-
-  return validateOneRosterCsvFullPackage(parsedPackage.value, options);
+  return runSyncResult(
+    Effect.flatMap(
+      readProfile(readPackageZip(bytes, options), parseOneRosterCsvFullPackage),
+      (pkg) => validateFullPackageEffect(pkg, options),
+    ),
+  );
 }
 
 /**
@@ -89,32 +111,46 @@ export function parseAndValidateOneRosterCsvFullEntries(
   entries: readonly ZipEntry[],
   options: OneRosterCsvFullEntriesValidationOptions = {},
 ): Result<OneRosterCsvValidatedFullPackage, readonly OneRosterCsvPackageDiagnostic[]> {
-  const parsedPackage = parseOneRosterCsvPackageEntries(entries, options);
-
-  if (parsedPackage._tag === "err") {
-    return err(parsedPackage.error);
-  }
-
-  const fullPackage = parseOneRosterCsvFullPackage(parsedPackage.value);
-
-  if (fullPackage._tag === "err") {
-    return err(fullPackage.error);
-  }
-
-  return validateOneRosterCsvFullPackage(fullPackage.value, options);
+  return runSyncResult(
+    Effect.flatMap(
+      readProfile(readPackageEntries(entries, options), parseOneRosterCsvFullPackage),
+      (pkg) => validateFullPackageEffect(pkg, options),
+    ),
+  );
 }
 
-/** Validate duplicate sourcedIds and direct references in all supported CSV record layers. */
+/** Validate duplicate sourcedIds, direct references and semantic rules in all supported CSV record layers. */
 export function validateOneRosterCsvFullPackage(
   packageValue: OneRosterCsvFullPackage,
   options: OneRosterCsvReferenceValidationOptions = {},
 ): Result<OneRosterCsvValidatedFullPackage, readonly OneRosterCsvPackageDiagnostic[]> {
-  const validation = collectOneRosterCsvFullValidation(packageValue, options);
+  return runSyncResult(validateFullPackageEffect(packageValue, options));
+}
 
-  if (validation.diagnostics.length > 0) {
-    return err(validation.diagnostics);
-  }
+function validateFullPackageEffect(
+  packageValue: OneRosterCsvFullPackage,
+  options: OneRosterCsvReferenceValidationOptions,
+): Effect.Effect<OneRosterCsvValidatedFullPackage, readonly OneRosterCsvPackageDiagnostic[]> {
+  return Effect.gen(function* () {
+    const validation = yield* collectOneRosterCsvFullReferences(packageValue, options);
+    const references = validation.diagnostics;
+    yield* validateOneRosterCsvFullSemanticRules({
+      packageValue,
+      rosteringIndexes: validation.rosteringValidation.indexes,
+      gradebookIndexes: validation.gradebookValidation.indexes,
+      resourcesIndexes: validation.resourcesValidation.indexes,
+      enrollmentIndexes: validation.enrollmentIndexes,
+      referenceMode: options.referenceMode ?? "bulkOnly",
+    }).pipe(Effect.mapError((errors) => [...references, ...errors]));
+    if (references.length > 0) return yield* Effect.fail(references);
+    return buildValidatedPackage(packageValue, validation);
+  });
+}
 
+function buildValidatedPackage(
+  packageValue: OneRosterCsvFullPackage,
+  validation: OneRosterCsvFullValidationState,
+): OneRosterCsvValidatedFullPackage {
   const rosteringValidation = validatedRosteringPackage(
     packageValue.rosteringPackage,
     validation.rosteringValidation,
@@ -130,7 +166,7 @@ export function validateOneRosterCsvFullPackage(
     indexes: validation.resourcesValidation.indexes,
   };
 
-  return ok({
+  return {
     fullPackage: packageValue,
     rosteringValidation,
     gradebookValidation,
@@ -142,10 +178,10 @@ export function validateOneRosterCsvFullPackage(
       resourcesIndexes: resourcesValidation.indexes,
       enrollmentIndexes: validation.enrollmentIndexes,
     }),
-  });
+  };
 }
 
-/** Accumulated full-package validation state, including semantic diagnostics. */
+/** Full-package indexes and reference diagnostics. */
 export type OneRosterCsvFullValidationState = {
   readonly rosteringValidation: OneRosterCsvRosteringValidationState;
   readonly gradebookValidation: OneRosterCsvGradebookValidationState;
@@ -154,53 +190,39 @@ export type OneRosterCsvFullValidationState = {
   readonly diagnostics: readonly OneRosterCsvPackageDiagnostic[];
 };
 
-function collectOneRosterCsvFullValidation(
+function collectOneRosterCsvFullReferences(
   packageValue: OneRosterCsvFullPackage,
   options: OneRosterCsvReferenceValidationOptions,
-): OneRosterCsvFullValidationState {
-  const enrollmentIndexes = buildEnrollmentRelationshipIndexes(
-    packageValue.rosteringPackage.enrollments,
-  );
-  const rosteringValidation = collectOneRosterCsvRosteringValidation(
-    packageValue.rosteringPackage,
-    options,
-  );
-  const gradebookValidation = collectOneRosterCsvGradebookValidation(
-    packageValue.gradebookPackage,
-    {
-      referenceOptions: options,
+): Effect.Effect<OneRosterCsvFullValidationState> {
+  return Effect.gen(function* () {
+    const rosteringValidation = yield* collectOneRosterCsvRosteringValidation(
+      packageValue.rosteringPackage,
+      options,
+    );
+    const shared = { referenceOptions: options, rosteringValidation };
+    const { enrollmentIndexes, gradebookValidation, resourcesValidation } = yield* Effect.all({
+      enrollmentIndexes: Effect.sync(() =>
+        buildEnrollmentRelationshipIndexes(packageValue.rosteringPackage.enrollments),
+      ),
+      gradebookValidation: collectOneRosterCsvGradebookValidation(
+        packageValue.gradebookPackage,
+        shared,
+      ),
+      resourcesValidation: collectOneRosterCsvResourcesValidation(
+        packageValue.resourcesPackage,
+        shared,
+      ),
+    });
+    return {
       rosteringValidation,
-    },
-  );
-  const resourcesValidation = collectOneRosterCsvResourcesValidation(
-    packageValue.resourcesPackage,
-    {
-      referenceOptions: options,
-      rosteringValidation,
-    },
-  );
-
-  const diagnostics: OneRosterCsvPackageDiagnostic[] = [
-    ...rosteringValidation.diagnostics,
-    ...gradebookValidation.diagnostics,
-    ...resourcesValidation.diagnostics,
-  ];
-
-  validateOneRosterCsvFullSemanticRules({
-    packageValue,
-    rosteringIndexes: rosteringValidation.indexes,
-    gradebookIndexes: gradebookValidation.indexes,
-    resourcesIndexes: resourcesValidation.indexes,
-    enrollmentIndexes,
-    diagnostics,
-    referenceMode: options.referenceMode ?? "bulkOnly",
+      gradebookValidation,
+      resourcesValidation,
+      enrollmentIndexes,
+      diagnostics: [
+        ...rosteringValidation.diagnostics,
+        ...gradebookValidation.diagnostics,
+        ...resourcesValidation.diagnostics,
+      ],
+    };
   });
-
-  return {
-    rosteringValidation,
-    gradebookValidation,
-    resourcesValidation,
-    enrollmentIndexes,
-    diagnostics,
-  };
 }

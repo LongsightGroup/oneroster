@@ -106,9 +106,10 @@ export function writeOneRosterCsvFullPackageEntriesFromRecords(
   options: OneRosterCsvFullPackageRecordWriteOptions = {},
 ): Result<readonly ZipEntry[], readonly OneRosterCsvPackageWriteDiagnostic[]> {
   const diagnostics: OneRosterCsvPackageWriteDiagnostic[] = [];
-  const rosteringPackage = createRosteringPackageFromRecordCollections(records, options.source);
-  const gradebookPackage = createGradebookPackageFromRecordCollections(rosteringPackage, records);
-  const resourcesPackage = createResourcesPackageFromRecordCollections(rosteringPackage, records);
+  const { rosteringPackage, gradebookPackage, resourcesPackage } = recordPackages(
+    records,
+    options.source,
+  );
   const tables = [
     ...writeRosteringPackageTables(rosteringPackage, diagnostics),
     ...writeGradebookPackageTables(gradebookPackage, diagnostics),
@@ -199,4 +200,15 @@ function createResourcesPackageFromRecordCollections(
     courseResources: records.courseResources ?? [],
     userResources: records.userResources ?? [],
   };
+}
+
+/** Adapt record collections to the three profile registries without copying records. */
+export function recordPackages(
+  records: OneRosterCsvFullPackageRecordCollections,
+  source: OneRosterManifestSource | undefined,
+) {
+  const rosteringPackage = createRosteringPackageFromRecordCollections(records, source);
+  const gradebookPackage = createGradebookPackageFromRecordCollections(rosteringPackage, records);
+  const resourcesPackage = createResourcesPackageFromRecordCollections(rosteringPackage, records);
+  return { rosteringPackage, gradebookPackage, resourcesPackage };
 }

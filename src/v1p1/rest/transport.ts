@@ -1,3 +1,4 @@
+import { createOneRosterRestMechanics } from "../../rest/transport-service.js";
 import { err, ok, type Result } from "../../result.js";
 import {
   oneRosterRestSystemRetryClock,
@@ -22,9 +23,7 @@ import {
 } from "./query.js";
 import type { OneRosterV1p1PayloadDiagnostic } from "../model/primitive.js";
 import {
-  createOneRosterRestMechanics,
-  isOneRosterRestAbortCause,
-  isOneRosterRestJsonContentType,
+  type OneRosterRestMechanicsConfiguration,
   type OneRosterRestTransportRequest,
   type OneRosterRestTransportResponse,
   type OneRosterRestCollectionRequest,
@@ -111,76 +110,78 @@ export interface OneRosterV1p1RestTransport {
 export function createOneRosterV1p1RestTransport(
   input: unknown,
 ): Result<OneRosterV1p1RestTransport, OneRosterV1p1ConfigurationError> {
-  const configuration = parseConfiguration(input);
-  if (configuration._tag === "err") return configuration;
-  const value = configuration.value;
+  const settings = createOneRosterV1p1TransportConfiguration(input);
+  if (settings._tag === "err") return settings;
   return ok(
     createOneRosterRestMechanics<
       OneRosterV1p1Operation,
       OneRosterV1p1Query,
       OneRosterV1p1RestError,
       OneRosterV1p1PayloadDiagnostic
-    >({
-      fetch: value.fetch,
-      retryClock: value.retryClock,
-      ...(value.retryPolicy === undefined ? {} : { retryPolicy: value.retryPolicy }),
-      resolveUrl: (operation, pathParameters, query) =>
-        buildRequestUrl(value.baseUrl, operation, pathParameters, query),
-      authorize: async ({ request, operation, signal }) => {
-        let authorization: Result<HeadersInit, OneRosterV1p1AuthorizationError>;
-        try {
-          authorization = await value.authorizer({ request, operation, signal });
-        } catch (cause: unknown) {
-          if (signal.aborted || isOneRosterRestAbortCause(cause)) {
-            return err(transportErrors.cancellation(operation.operationId));
-          }
-          return err(
-            authorizationError(operation.operationId, {
-              _tag: "OneRosterV1p1AuthorizationError",
-              code: "authorization_failed",
-              message: "The request authorizer failed.",
-            }),
-          );
-        }
-        if (authorization._tag === "err") {
-          if (authorization.error.code === "cancelled" || signal.aborted) {
-            return err(transportErrors.cancellation(operation.operationId));
-          }
-          return err(authorizationError(operation.operationId, authorization.error));
-        }
-        return authorization;
-      },
-      parseHttpError: httpError,
-      parsePageMetadata: (headers, query, operationId) =>
-        parseOneRosterV1p1PageMetadata(headers, query, operationId),
-      withQueryOffset,
-      queryFromLink: (link, current, fallbackOffset, operationId) =>
-        parseOneRosterRestQueryFromLink({
-          link,
-          current,
-          fallbackOffset,
-          operationId,
-          withQueryOffset,
-          paginationError: transportErrors.pagination,
-        }),
-      skipResponseBody: (operation) => operation.responseKind === "write",
-      errors: {
-        cancellation: transportErrors.cancellation,
-        network: transportErrors.network,
-        authorization: (operationId) =>
-          authorizationError(operationId, {
-            _tag: "OneRosterV1p1AuthorizationError",
-            code: "authorization_failed",
-            message: "The request authorizer failed.",
-          }),
-        contentType: transportErrors.contentType,
-        json: transportErrors.json,
-        payload: transportErrors.payload,
-        pagination: transportErrors.pagination,
-        collectionLimit: transportErrors.collectionLimit,
-      },
-    }),
+    >(settings.value),
   );
+}
+
+/** Validate this binding's dependencies and supply the shared transport policy. */
+export function createOneRosterV1p1TransportConfiguration(
+  input: unknown,
+): Result<
+  OneRosterRestMechanicsConfiguration<
+    OneRosterV1p1Operation,
+    OneRosterV1p1Query,
+    OneRosterV1p1RestError
+  >,
+  OneRosterV1p1ConfigurationError
+> {
+  const configuration = parseConfiguration(input);
+  if (configuration._tag === "err") return configuration;
+  const value = configuration.value;
+  return ok({
+    fetch: value.fetch,
+    retryClock: value.retryClock,
+    ...(value.retryPolicy === undefined ? {} : { retryPolicy: value.retryPolicy }),
+    resolveUrl: (operation, pathParameters, query) =>
+      buildRequestUrl(value.baseUrl, operation, pathParameters, query),
+    authorize: async ({ request, operation, signal }) => {
+      const authorization = await value.authorizer({ request, operation, signal });
+      if (authorization._tag === "err") {
+        if (authorization.error.code === "cancelled" || signal.aborted) {
+          return err(transportErrors.cancellation(operation.operationId));
+        }
+        return err(authorizationError(operation.operationId, authorization.error));
+      }
+      return authorization;
+    },
+    parseHttpError: httpError,
+    parsePageMetadata: (headers, query, operationId) =>
+      parseOneRosterV1p1PageMetadata(headers, query, operationId),
+    withQueryOffset,
+    queryFromLink: (link, current, fallbackOffset, operationId) =>
+      parseOneRosterRestQueryFromLink({
+        link,
+        current,
+        fallbackOffset,
+        operationId,
+        withQueryOffset,
+        paginationError: transportErrors.pagination,
+      }),
+    skipResponseBody: (operation) => operation.responseKind === "write",
+    errors: {
+      cancellation: transportErrors.cancellation,
+      network: transportErrors.network,
+      authorization: (operationId) =>
+        authorizationError(operationId, {
+          _tag: "OneRosterV1p1AuthorizationError",
+          code: "authorization_failed",
+          message: "The request authorizer failed.",
+        }),
+      contentType: transportErrors.contentType,
+      json: transportErrors.json,
+      payload: transportErrors.payload,
+      pagination: transportErrors.pagination,
+      collectionLimit: transportErrors.collectionLimit,
+    },
+  });
 }
 
 function parseConfiguration(
@@ -312,25 +313,18 @@ function withQueryOffset(
   return nextQuery;
 }
 
-async function httpError(
+function httpError(
   operationId: string,
-  response: Response,
+  status: number,
   headers: Readonly<Record<string, string>>,
-): Promise<OneRosterV1p1RestError> {
-  let malformed = true;
-  if (isOneRosterRestJsonContentType(response.headers.get("content-type") ?? undefined)) {
-    try {
-      JSON.parse(await response.text());
-      malformed = false;
-    } catch {
-      // Keep the malformed flag for unreadable or invalid JSON.
-    }
-  }
+  body: unknown,
+): OneRosterV1p1RestError {
+  const malformed = body === undefined;
   return {
     _tag: "OneRosterV1p1HttpError",
     code: "http_failure",
     operationId,
-    status: response.status,
+    status,
     headers: {
       ...(headers["content-type"] === undefined ? {} : { contentType: headers["content-type"] }),
       ...(headers["retry-after"] === undefined ? {} : { retryAfter: headers["retry-after"] }),

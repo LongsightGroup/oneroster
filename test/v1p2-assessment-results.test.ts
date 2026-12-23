@@ -169,6 +169,31 @@ describe("OneRoster 1.2 Assessment Results Profile", () => {
     expect(JSON.stringify(rejected)).not.toContain("user-example");
   });
 
+  it("preserves profile-specific source diagnostics and score percentiles", () => {
+    const assessmentResult = assessmentResultsEntities.assessmentResult;
+    expect(
+      parseOneRosterV1p2AssessmentResult({ ...assessmentResult, scorePercentile: 0 }),
+    ).toMatchObject({
+      _tag: "ok",
+      value: { scorePercentile: 0 },
+    });
+    expect(
+      parseOneRosterV1p2AssessmentResult({
+        ...assessmentResult,
+        learningObjectiveSet: [{ source: "/case", learningObjectiveResults: [] }],
+      }),
+    ).toMatchObject({
+      _tag: "err",
+      error: [
+        {
+          code: "payload.invalid_value",
+          path: "$.learningObjectiveSet[0].source",
+          message: "The assessment learning-objective source is not valid.",
+        },
+      ],
+    });
+  });
+
   it("covers every official profile operation with exact paths, query categories, and scopes", async () => {
     const operations = oneRosterV1p2Operations.filter(
       (operation) =>

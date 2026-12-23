@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ok } from "../src/result.js";
 import {
   createOneRosterV1p2AccessToken,
+  createOneRosterV1p2ProviderStatusResponse,
   createOneRosterV1p2RestTransport,
   findOneRosterV1p2Operation,
   parseOneRosterV1p2UserCollection,
@@ -208,6 +209,83 @@ describe("OneRoster 1.2 REST transport", () => {
     expect(disconnectedResult._tag).toBe("ok");
     expect(disconnected.calls).toHaveLength(2);
     expect(JSON.stringify(disconnectedResult)).not.toContain("private connection failure");
+  });
+
+  it("releases discarded responses and parses the final HTTP error after mixed failures", async () => {
+    const throttled = new Response("busy", { status: 429, headers: { "Retry-After": "2" } });
+    const unavailable = Response.json(
+      {
+        imsx_codeMajor: "failure",
+        imsx_severity: "error",
+        imsx_description: "safe failure",
+      },
+      { status: 503 },
+    );
+    const harness = new OneRosterV1p2FetchHarness([new Error("offline"), throttled, unavailable]);
+    const delays: Array<{ readonly attempt: number; readonly retryAfterMilliseconds?: number }> =
+      [];
+    const result = await createTransport(harness, {
+      maxAttempts: 3,
+      maxElapsedMilliseconds: 5000,
+      backoffMilliseconds: (context) => {
+        delays.push(context);
+        return 0;
+      },
+    }).requestPage({ operation: usersOperation(), parsePayload: usersParser });
+    expect(delays).toEqual([{ attempt: 1 }, { attempt: 2, retryAfterMilliseconds: 2000 }]);
+    expect(throttled.bodyUsed).toBe(true);
+    expect(result).toMatchObject({
+      _tag: "err",
+      error: { _tag: "OneRosterV1p2HttpError", status: 503, statusPayloadMalformed: false },
+    });
+  });
+
+  it("reads the provider status envelope and rejects extra envelope properties", async () => {
+    const wire = createOneRosterV1p2ProviderStatusResponse(403);
+    const harness = new OneRosterV1p2FetchHarness([
+      new Response(wire.body, { status: wire.status, headers: wire.headers }),
+      Response.json(
+        { imsx_StatusInfo: { imsx_codeMajor: "failure", imsx_severity: "error" }, extra: true },
+        { status: 403 },
+      ),
+    ]);
+    const transport = createTransport(harness);
+    const input = { operation: usersOperation(), responseParser: usersParser };
+    expect(await transport.request(input)).toMatchObject({
+      _tag: "err",
+      error: {
+        status: 403,
+        statusPayloadMalformed: false,
+        statusInfo: { imsx_codeMajor: "failure", imsx_severity: "error" },
+      },
+    });
+    expect(await transport.request(input)).toMatchObject({
+      _tag: "err",
+      error: { status: 403, statusPayloadMalformed: true },
+    });
+  });
+
+  it("keeps final body read failures outside the GET retry schedule", async () => {
+    const consumed = Response.json(userPayload());
+    await consumed.text();
+    const harness = new OneRosterV1p2FetchHarness([consumed]);
+    const result = await createTransport(harness, {
+      maxAttempts: 3,
+      maxElapsedMilliseconds: 5000,
+    }).requestPage({ operation: usersOperation(), parsePayload: usersParser });
+    expect(result).toMatchObject({ _tag: "err", error: { _tag: "OneRosterV1p2NetworkError" } });
+    expect(harness.calls).toHaveLength(1);
+  });
+
+  it("respects disabled connection retries even with an active HTTP retry policy", async () => {
+    const harness = new OneRosterV1p2FetchHarness([new Error("offline")]);
+    const result = await createTransport(harness, {
+      maxAttempts: 3,
+      maxElapsedMilliseconds: 5000,
+      retryConnectionErrors: false,
+    }).requestPage({ operation: usersOperation(), parsePayload: usersParser });
+    expect(harness.calls).toHaveLength(1);
+    expect(result).toMatchObject({ _tag: "err", error: { _tag: "OneRosterV1p2NetworkError" } });
   });
 
   it("uses the injected retry clock for elapsed-time bounds", async () => {
@@ -440,6 +518,46 @@ describe("OneRoster 1.2 REST transport", () => {
       break;
     }
     expect(earlyHarness.calls).toHaveLength(1);
+  });
+
+  it("delivers an empty page before reporting a malformed continuation exactly once", async () => {
+    const harness = new OneRosterV1p2FetchHarness([
+      Response.json({ users: [] }, { headers: { Link: '</users?offset=bad>; rel="next"' } }),
+    ]);
+    const pages = createTransport(harness).iteratePages({
+      operation: usersOperation(),
+      parsePayload: usersParser,
+      maxPages: 2,
+    });
+    expect(harness.calls).toHaveLength(0);
+    expect(await pages.next()).toMatchObject({
+      done: false,
+      value: { _tag: "ok", value: { items: [] } },
+    });
+    expect(await pages.next()).toMatchObject({
+      done: false,
+      value: {
+        _tag: "err",
+        error: { _tag: "OneRosterV1p2PaginationError" },
+      },
+    });
+    expect((await pages.next()).done).toBe(true);
+    expect(harness.calls).toHaveLength(1);
+  });
+
+  it("enforces cumulative item limits without returning a partial collection", async () => {
+    const harness = new OneRosterV1p2FetchHarness([
+      Response.json(userPayload("user-1")),
+      Response.json(userPayload("user-2", "user-3")),
+    ]);
+    const result = await createTransport(harness).collectAll({
+      operation: usersOperation(),
+      parsePayload: usersParser,
+      maxPages: 4,
+      maxItems: 2,
+    });
+    expect(result).toMatchObject({ _tag: "err", error: { limitKind: "maxItems" } });
+    expect(harness.calls).toHaveLength(2);
   });
 
   it("yields typed iteration failures for bounds, repeated links, and invalid payloads", async () => {

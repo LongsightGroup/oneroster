@@ -4,11 +4,11 @@ import {
   isOneRosterMetadataHeader,
   oneRosterMetadataHeaderPrefix,
 } from "./one-roster-csv-metadata.js";
-import type { OneRosterCsvTable } from "./one-roster-csv-table.js";
+import type { CsvTableHeader } from "./one-roster-csv-table.js";
 
 /** Validate typed OneRoster CSV headers against spec order and metadata placement rules. */
 export function validateOneRosterCsvRecordHeader(
-  table: OneRosterCsvTable,
+  table: CsvTableHeader,
   expectedHeaders: readonly string[],
   diagnostics: OneRosterCsvPackageDiagnostic[],
 ): ReadonlyArray<string> | undefined {

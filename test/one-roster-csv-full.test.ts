@@ -31,7 +31,14 @@ import {
   userResourceRow,
   userResourcesCsv,
 } from "./fixtures/one-roster-csv-resources-rows.js";
-import { usersCsv, userRow } from "./fixtures/one-roster-csv-rostering-rows.js";
+import {
+  classesCsv,
+  classRow,
+  orgsCsv,
+  orgRow,
+  usersCsv,
+  userRow,
+} from "./fixtures/one-roster-csv-rostering-rows.js";
 
 describe("OneRoster full CSV package", () => {
   it("parses complete typed rostering, gradebook, and resources layers", () => {
@@ -95,6 +102,35 @@ describe("OneRoster full CSV package", () => {
     expect(validatedPackage.resourcesValidation.rosteringValidation).toBe(
       validatedPackage.rosteringValidation,
     );
+  });
+
+  it("uses the first duplicate target and reports each unresolved list value in order", () => {
+    const result = parseAndValidateOneRosterCsvFullZip(
+      zipPackage({
+        "manifest.csv": manifestCsv({ modes: fullCsvModes("bulk") }),
+        ...validBulkFullGraphFiles(),
+        "orgs.csv": orgsCsv([
+          orgRow({ sourcedId: "org-root", type: "district" }),
+          orgRow({ type: "school" }),
+          orgRow({ type: "district" }),
+        ]),
+        "classes.csv": classesCsv([classRow({ termSourcedIds: "missing-a,as-1,missing-b" })]),
+        "lineItems.csv": lineItemsCsv([lineItemRow({ categorySourcedId: "missing-category" })]),
+        "userResources.csv": userResourcesCsv([
+          userResourceRow({ resourceSourcedId: "missing-resource" }),
+        ]),
+      }),
+    );
+    const diagnostics = expectValidatedFullErr(result);
+    expect(
+      diagnostics.map(({ code, fileName, rowNumber, field }) => [code, fileName, rowNumber, field]),
+    ).toEqual([
+      ["reference.duplicate_sourced_id", "orgs.csv", 4, "sourcedId"],
+      ["reference.missing_target_record", "classes.csv", 2, "termSourcedIds"],
+      ["reference.missing_target_record", "classes.csv", 2, "termSourcedIds"],
+      ["reference.missing_target_record", "lineItems.csv", 2, "categorySourcedId"],
+      ["reference.missing_target_record", "userResources.csv", 2, "resourceSourcedId"],
+    ]);
   });
 
   it("accumulates validation diagnostics without duplicating shared rostering diagnostics", () => {

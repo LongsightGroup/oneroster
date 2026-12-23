@@ -2,9 +2,10 @@
 
 import type { Result } from "../../result.js";
 import type { OneRosterV1p2PayloadDiagnostic } from "../model/json-value.js";
+import * as Schema from "effect/Schema";
+import { payloadArray } from "../../rest/payload-schema.js";
+import { field, payloadParser } from "../model/entity-schema.js";
 import {
-  parseOneRosterV1p2CollectionAt,
-  parseOneRosterV1p2SingletonAt,
   type OneRosterV1p2CollectionPayload,
   type OneRosterV1p2SingletonPayload,
 } from "./payload-core.js";
@@ -37,6 +38,15 @@ import { parseOneRosterV1p2User, type OneRosterV1p2User } from "../model/rosteri
 
 type Diagnostics = ReadonlyArray<OneRosterV1p2PayloadDiagnostic>;
 
+const decodeAcademicSessionCollection = payloadParser(
+  Schema.Struct({
+    academicSessions: payloadArray(
+      field(parseOneRosterV1p2AcademicSession),
+      "Expected a collection array.",
+    ),
+  }),
+);
+
 /** Parse the generated academicSession collection response envelope. */
 export function parseOneRosterV1p2AcademicSessionCollection(
   input: unknown,
@@ -45,13 +55,12 @@ export function parseOneRosterV1p2AcademicSessionCollection(
   OneRosterV1p2CollectionPayload<OneRosterV1p2AcademicSession, "academicSessions">,
   Diagnostics
 > {
-  return parseOneRosterV1p2CollectionAt(
-    input,
-    path,
-    "academicSessions",
-    parseOneRosterV1p2AcademicSession,
-  );
+  return decodeAcademicSessionCollection(input, path);
 }
+
+const decodeAcademicSessionSingleton = payloadParser(
+  Schema.Struct({ academicSession: field(parseOneRosterV1p2AcademicSession) }),
+);
 
 /** Parse the generated academicSession singleton response envelope. */
 export function parseOneRosterV1p2AcademicSessionSingleton(
@@ -61,13 +70,17 @@ export function parseOneRosterV1p2AcademicSessionSingleton(
   OneRosterV1p2SingletonPayload<OneRosterV1p2AcademicSession, "academicSession">,
   Diagnostics
 > {
-  return parseOneRosterV1p2SingletonAt(
-    input,
-    path,
-    "academicSession",
-    parseOneRosterV1p2AcademicSession,
-  );
+  return decodeAcademicSessionSingleton(input, path);
 }
+
+const decodeAssessmentLineItemCollection = payloadParser(
+  Schema.Struct({
+    assessmentLineItems: payloadArray(
+      field(parseOneRosterV1p2AssessmentLineItem),
+      "Expected a collection array.",
+    ),
+  }),
+);
 
 /** Parse the generated assessmentLineItem collection response envelope. */
 export function parseOneRosterV1p2AssessmentLineItemCollection(
@@ -77,13 +90,12 @@ export function parseOneRosterV1p2AssessmentLineItemCollection(
   OneRosterV1p2CollectionPayload<OneRosterV1p2AssessmentLineItem, "assessmentLineItems">,
   Diagnostics
 > {
-  return parseOneRosterV1p2CollectionAt(
-    input,
-    path,
-    "assessmentLineItems",
-    parseOneRosterV1p2AssessmentLineItem,
-  );
+  return decodeAssessmentLineItemCollection(input, path);
 }
+
+const decodeAssessmentLineItemSingleton = payloadParser(
+  Schema.Struct({ assessmentLineItem: field(parseOneRosterV1p2AssessmentLineItem) }),
+);
 
 /** Parse the generated assessmentLineItem singleton response envelope. */
 export function parseOneRosterV1p2AssessmentLineItemSingleton(
@@ -93,13 +105,17 @@ export function parseOneRosterV1p2AssessmentLineItemSingleton(
   OneRosterV1p2SingletonPayload<OneRosterV1p2AssessmentLineItem, "assessmentLineItem">,
   Diagnostics
 > {
-  return parseOneRosterV1p2SingletonAt(
-    input,
-    path,
-    "assessmentLineItem",
-    parseOneRosterV1p2AssessmentLineItem,
-  );
+  return decodeAssessmentLineItemSingleton(input, path);
 }
+
+const decodeAssessmentResultCollection = payloadParser(
+  Schema.Struct({
+    assessmentResults: payloadArray(
+      field(parseOneRosterV1p2AssessmentResult),
+      "Expected a collection array.",
+    ),
+  }),
+);
 
 /** Parse the generated assessmentResult collection response envelope. */
 export function parseOneRosterV1p2AssessmentResultCollection(
@@ -109,13 +125,12 @@ export function parseOneRosterV1p2AssessmentResultCollection(
   OneRosterV1p2CollectionPayload<OneRosterV1p2AssessmentResult, "assessmentResults">,
   Diagnostics
 > {
-  return parseOneRosterV1p2CollectionAt(
-    input,
-    path,
-    "assessmentResults",
-    parseOneRosterV1p2AssessmentResult,
-  );
+  return decodeAssessmentResultCollection(input, path);
 }
+
+const decodeAssessmentResultSingleton = payloadParser(
+  Schema.Struct({ assessmentResult: field(parseOneRosterV1p2AssessmentResult) }),
+);
 
 /** Parse the generated assessmentResult singleton response envelope. */
 export function parseOneRosterV1p2AssessmentResultSingleton(
@@ -125,193 +140,292 @@ export function parseOneRosterV1p2AssessmentResultSingleton(
   OneRosterV1p2SingletonPayload<OneRosterV1p2AssessmentResult, "assessmentResult">,
   Diagnostics
 > {
-  return parseOneRosterV1p2SingletonAt(
-    input,
-    path,
-    "assessmentResult",
-    parseOneRosterV1p2AssessmentResult,
-  );
+  return decodeAssessmentResultSingleton(input, path);
 }
+
+const decodeCategoryCollection = payloadParser(
+  Schema.Struct({
+    categories: payloadArray(field(parseOneRosterV1p2Category), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated category collection response envelope. */
 export function parseOneRosterV1p2CategoryCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Category, "categories">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "categories", parseOneRosterV1p2Category);
+  return decodeCategoryCollection(input, path);
 }
+
+const decodeCategorySingleton = payloadParser(
+  Schema.Struct({ category: field(parseOneRosterV1p2Category) }),
+);
 
 /** Parse the generated category singleton response envelope. */
 export function parseOneRosterV1p2CategorySingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Category, "category">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "category", parseOneRosterV1p2Category);
+  return decodeCategorySingleton(input, path);
 }
+
+const decodeClassCollection = payloadParser(
+  Schema.Struct({
+    classes: payloadArray(field(parseOneRosterV1p2Class), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated class collection response envelope. */
 export function parseOneRosterV1p2ClassCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Class, "classes">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "classes", parseOneRosterV1p2Class);
+  return decodeClassCollection(input, path);
 }
+
+const decodeClassSingleton = payloadParser(
+  Schema.Struct({ class: field(parseOneRosterV1p2Class) }),
+);
 
 /** Parse the generated class singleton response envelope. */
 export function parseOneRosterV1p2ClassSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Class, "class">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "class", parseOneRosterV1p2Class);
+  return decodeClassSingleton(input, path);
 }
+
+const decodeCourseCollection = payloadParser(
+  Schema.Struct({
+    courses: payloadArray(field(parseOneRosterV1p2Course), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated course collection response envelope. */
 export function parseOneRosterV1p2CourseCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Course, "courses">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "courses", parseOneRosterV1p2Course);
+  return decodeCourseCollection(input, path);
 }
+
+const decodeCourseSingleton = payloadParser(
+  Schema.Struct({ course: field(parseOneRosterV1p2Course) }),
+);
 
 /** Parse the generated course singleton response envelope. */
 export function parseOneRosterV1p2CourseSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Course, "course">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "course", parseOneRosterV1p2Course);
+  return decodeCourseSingleton(input, path);
 }
+
+const decodeDemographicsCollection = payloadParser(
+  Schema.Struct({
+    demographics: payloadArray(
+      field(parseOneRosterV1p2Demographics),
+      "Expected a collection array.",
+    ),
+  }),
+);
 
 /** Parse the generated demographics collection response envelope. */
 export function parseOneRosterV1p2DemographicsCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Demographics, "demographics">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(
-    input,
-    path,
-    "demographics",
-    parseOneRosterV1p2Demographics,
-  );
+  return decodeDemographicsCollection(input, path);
 }
+
+const decodeDemographicsSingleton = payloadParser(
+  Schema.Struct({ demographics: field(parseOneRosterV1p2Demographics) }),
+);
 
 /** Parse the generated demographics singleton response envelope. */
 export function parseOneRosterV1p2DemographicsSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Demographics, "demographics">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "demographics", parseOneRosterV1p2Demographics);
+  return decodeDemographicsSingleton(input, path);
 }
+
+const decodeEnrollmentCollection = payloadParser(
+  Schema.Struct({
+    enrollments: payloadArray(field(parseOneRosterV1p2Enrollment), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated enrollment collection response envelope. */
 export function parseOneRosterV1p2EnrollmentCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Enrollment, "enrollments">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "enrollments", parseOneRosterV1p2Enrollment);
+  return decodeEnrollmentCollection(input, path);
 }
+
+const decodeEnrollmentSingleton = payloadParser(
+  Schema.Struct({ enrollment: field(parseOneRosterV1p2Enrollment) }),
+);
 
 /** Parse the generated enrollment singleton response envelope. */
 export function parseOneRosterV1p2EnrollmentSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Enrollment, "enrollment">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "enrollment", parseOneRosterV1p2Enrollment);
+  return decodeEnrollmentSingleton(input, path);
 }
+
+const decodeLineItemCollection = payloadParser(
+  Schema.Struct({
+    lineItems: payloadArray(field(parseOneRosterV1p2LineItem), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated lineItem collection response envelope. */
 export function parseOneRosterV1p2LineItemCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2LineItem, "lineItems">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "lineItems", parseOneRosterV1p2LineItem);
+  return decodeLineItemCollection(input, path);
 }
+
+const decodeLineItemSingleton = payloadParser(
+  Schema.Struct({ lineItem: field(parseOneRosterV1p2LineItem) }),
+);
 
 /** Parse the generated lineItem singleton response envelope. */
 export function parseOneRosterV1p2LineItemSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2LineItem, "lineItem">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "lineItem", parseOneRosterV1p2LineItem);
+  return decodeLineItemSingleton(input, path);
 }
+
+const decodeOrgCollection = payloadParser(
+  Schema.Struct({
+    orgs: payloadArray(field(parseOneRosterV1p2Org), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated org collection response envelope. */
 export function parseOneRosterV1p2OrgCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Org, "orgs">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "orgs", parseOneRosterV1p2Org);
+  return decodeOrgCollection(input, path);
 }
+
+const decodeOrgSingleton = payloadParser(Schema.Struct({ org: field(parseOneRosterV1p2Org) }));
 
 /** Parse the generated org singleton response envelope. */
 export function parseOneRosterV1p2OrgSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Org, "org">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "org", parseOneRosterV1p2Org);
+  return decodeOrgSingleton(input, path);
 }
+
+const decodeResourceCollection = payloadParser(
+  Schema.Struct({
+    resources: payloadArray(field(parseOneRosterV1p2Resource), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated resource collection response envelope. */
 export function parseOneRosterV1p2ResourceCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Resource, "resources">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "resources", parseOneRosterV1p2Resource);
+  return decodeResourceCollection(input, path);
 }
+
+const decodeResourceSingleton = payloadParser(
+  Schema.Struct({ resource: field(parseOneRosterV1p2Resource) }),
+);
 
 /** Parse the generated resource singleton response envelope. */
 export function parseOneRosterV1p2ResourceSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Resource, "resource">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "resource", parseOneRosterV1p2Resource);
+  return decodeResourceSingleton(input, path);
 }
+
+const decodeResultCollection = payloadParser(
+  Schema.Struct({
+    results: payloadArray(field(parseOneRosterV1p2Result), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated result collection response envelope. */
 export function parseOneRosterV1p2ResultCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Result, "results">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "results", parseOneRosterV1p2Result);
+  return decodeResultCollection(input, path);
 }
+
+const decodeResultSingleton = payloadParser(
+  Schema.Struct({ result: field(parseOneRosterV1p2Result) }),
+);
 
 /** Parse the generated result singleton response envelope. */
 export function parseOneRosterV1p2ResultSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Result, "result">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "result", parseOneRosterV1p2Result);
+  return decodeResultSingleton(input, path);
 }
+
+const decodeScoreScaleCollection = payloadParser(
+  Schema.Struct({
+    scoreScales: payloadArray(field(parseOneRosterV1p2ScoreScale), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated scoreScale collection response envelope. */
 export function parseOneRosterV1p2ScoreScaleCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2ScoreScale, "scoreScales">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "scoreScales", parseOneRosterV1p2ScoreScale);
+  return decodeScoreScaleCollection(input, path);
 }
+
+const decodeScoreScaleSingleton = payloadParser(
+  Schema.Struct({ scoreScale: field(parseOneRosterV1p2ScoreScale) }),
+);
 
 /** Parse the generated scoreScale singleton response envelope. */
 export function parseOneRosterV1p2ScoreScaleSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2ScoreScale, "scoreScale">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "scoreScale", parseOneRosterV1p2ScoreScale);
+  return decodeScoreScaleSingleton(input, path);
 }
+
+const decodeUserCollection = payloadParser(
+  Schema.Struct({
+    users: payloadArray(field(parseOneRosterV1p2User), "Expected a collection array."),
+  }),
+);
 
 /** Parse the generated user collection response envelope. */
 export function parseOneRosterV1p2UserCollection(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2User, "users">, Diagnostics> {
-  return parseOneRosterV1p2CollectionAt(input, path, "users", parseOneRosterV1p2User);
+  return decodeUserCollection(input, path);
 }
+
+const decodeUserSingleton = payloadParser(Schema.Struct({ user: field(parseOneRosterV1p2User) }));
 
 /** Parse the generated user singleton response envelope. */
 export function parseOneRosterV1p2UserSingleton(
   input: unknown,
   path = "$",
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2User, "user">, Diagnostics> {
-  return parseOneRosterV1p2SingletonAt(input, path, "user", parseOneRosterV1p2User);
+  return decodeUserSingleton(input, path);
 }
 
 /** Runtime parser for one generated provider request payload codec. */

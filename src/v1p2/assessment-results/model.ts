@@ -1,34 +1,16 @@
-import { ok, type Result } from "../../result.js";
-import type {
-  OneRosterV1p2PayloadDiagnostic,
-  OneRosterV1p2PayloadParser,
-} from "../model/json-value.js";
+import * as Schema from "effect/Schema";
+import type { OneRosterV1p2EntityBase, RootParser } from "../model/entity.js";
 import {
-  optionalOneRosterV1p2Property,
-  parseOneRosterV1p2EntityBaseRecordAt,
-  parseOneRosterV1p2RecordAt,
-  rejectUnknownOneRosterV1p2Properties,
-  requireOneRosterV1p2Property,
-} from "../model/entity.js";
-import type { OneRosterV1p2EntityBase } from "../model/entity.js";
-import {
-  parseOneRosterV1p2ArrayAt,
-  parseOneRosterV1p2BooleanTokenAt,
-  parseOneRosterV1p2DateAt,
-  parseOneRosterV1p2KnownOrExtensionTokenAt,
-  parseOneRosterV1p2NumberAt,
-  parseOneRosterV1p2StringAt,
-  type OneRosterV1p2Date,
-  type OneRosterV1p2ExtensionToken,
-} from "../model/primitive.js";
-import {
-  parseOneRosterV1p2ReferenceAt,
-  type OneRosterV1p2Reference,
-  type OneRosterV1p2ReferenceType,
-} from "../model/reference.js";
-
-type Diagnostics = ReadonlyArray<OneRosterV1p2PayloadDiagnostic>;
-type RootParser<TValue> = (input: unknown) => Result<TValue, Diagnostics>;
+  entityFields,
+  entityParser,
+  reference,
+  finiteNumber,
+  calendarDate,
+} from "../model/entity-schema.js";
+import { objectiveSchemas, scoreStatus, resultFlags } from "../model/gradebook-schema.js";
+import { isLearningObjectiveSource } from "../model/gradebook-parsing.js";
+import type { OneRosterV1p2Date, OneRosterV1p2ExtensionToken } from "../model/primitive.js";
+import type { OneRosterV1p2Reference } from "../model/reference.js";
 
 /** Assessment Results Profile v1.0 learning-objective source vocabulary for OneRoster 1.2. */
 export type OneRosterV1p2AssessmentLearningObjectiveSource =
@@ -94,378 +76,43 @@ export interface OneRosterV1p2AssessmentResult extends OneRosterV1p2EntityBase {
   readonly missing?: "true" | "false";
 }
 
-const reference =
-  <TType extends OneRosterV1p2ReferenceType>(
-    type: TType,
-  ): OneRosterV1p2PayloadParser<OneRosterV1p2Reference<TType>> =>
-  (input, path) =>
-    parseOneRosterV1p2ReferenceAt(input, type, path);
-
-function parseLearningObjectiveSourceAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2AssessmentLearningObjectiveSource, Diagnostics> {
-  const value = parseOneRosterV1p2StringAt(input, path);
-  if (value._tag === "err") return value;
-  if (value.value === "case" || value.value === "unknown") return ok(value.value);
-  if (!/^\/(?!case$)(?!unknown$)[a-z0-9]+$/.test(value.value)) {
-    return {
-      _tag: "err",
-      error: [
-        {
-          _tag: "OneRosterV1p2PayloadDiagnostic",
-          code: "payload.invalid_value",
-          path,
-          message: "The assessment learning-objective source is not valid.",
-        },
-      ],
-    };
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the source expression established the profile vocabulary invariant.
-  return ok(value.value as OneRosterV1p2AssessmentLearningObjectiveSource);
-}
-
-function parseLearningObjectiveSetAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2AssessmentLearningObjectiveSet, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") return record;
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set(["source", "learningObjectiveIds"]),
-    path,
-  );
-  if (unknown._tag === "err") return unknown;
-  const source = requireOneRosterV1p2Property(
-    record.value,
-    "source",
-    path,
-    parseLearningObjectiveSourceAt,
-  );
-  if (source._tag === "err") return source;
-  const learningObjectiveIds = requireOneRosterV1p2Property(
-    record.value,
-    "learningObjectiveIds",
-    path,
-    (value, nestedPath) =>
-      parseOneRosterV1p2ArrayAt(value, nestedPath, parseOneRosterV1p2StringAt, 1),
-  );
-  if (learningObjectiveIds._tag === "err") return learningObjectiveIds;
-  return ok({ source: source.value, learningObjectiveIds: learningObjectiveIds.value });
-}
-
-function parseLearningObjectiveResultAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2AssessmentLearningObjectiveResult, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") return record;
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set(["learningObjectiveId", "score", "textScore"]),
-    path,
-  );
-  if (unknown._tag === "err") return unknown;
-  const learningObjectiveId = requireOneRosterV1p2Property(
-    record.value,
-    "learningObjectiveId",
-    path,
-    parseOneRosterV1p2StringAt,
-  );
-  if (learningObjectiveId._tag === "err") return learningObjectiveId;
-  const score = optionalOneRosterV1p2Property(
-    record.value,
-    "score",
-    path,
-    parseOneRosterV1p2NumberAt,
-  );
-  if (score._tag === "err") return score;
-  const textScore = optionalOneRosterV1p2Property(
-    record.value,
-    "textScore",
-    path,
-    parseOneRosterV1p2StringAt,
-  );
-  if (textScore._tag === "err") return textScore;
-  return ok({
-    learningObjectiveId: learningObjectiveId.value,
-    ...(score.value === undefined ? {} : { score: score.value }),
-    ...(textScore.value === undefined ? {} : { textScore: textScore.value }),
-  });
-}
-
-function parseLearningObjectiveScoreSetAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2AssessmentLearningObjectiveScoreSet, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") return record;
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set(["source", "learningObjectiveResults"]),
-    path,
-  );
-  if (unknown._tag === "err") return unknown;
-  const source = requireOneRosterV1p2Property(
-    record.value,
-    "source",
-    path,
-    parseLearningObjectiveSourceAt,
-  );
-  if (source._tag === "err") return source;
-  const learningObjectiveResults = requireOneRosterV1p2Property(
-    record.value,
-    "learningObjectiveResults",
-    path,
-    (value, nestedPath) =>
-      parseOneRosterV1p2ArrayAt(value, nestedPath, parseLearningObjectiveResultAt, 1),
-  );
-  if (learningObjectiveResults._tag === "err") return learningObjectiveResults;
-  return ok({ source: source.value, learningObjectiveResults: learningObjectiveResults.value });
-}
-
-function parseAssessmentLineItemAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2AssessmentLineItem, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") return record;
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set([
-      "sourcedId",
-      "status",
-      "dateLastModified",
-      "metadata",
-      "title",
-      "description",
-      "class",
-      "parentAssessmentLineItem",
-      "scoreScale",
-      "resultValueMin",
-      "resultValueMax",
-      "learningObjectiveSet",
-    ]),
-    path,
-  );
-  if (unknown._tag === "err") return unknown;
-  const base = parseOneRosterV1p2EntityBaseRecordAt(record.value, path);
-  if (base._tag === "err") return base;
-  const title = requireOneRosterV1p2Property(
-    record.value,
-    "title",
-    path,
-    parseOneRosterV1p2StringAt,
-  );
-  if (title._tag === "err") return title;
-  const description = optionalOneRosterV1p2Property(
-    record.value,
-    "description",
-    path,
-    parseOneRosterV1p2StringAt,
-  );
-  if (description._tag === "err") return description;
-  const classRef = optionalOneRosterV1p2Property(record.value, "class", path, reference("class"));
-  if (classRef._tag === "err") return classRef;
-  const parent = optionalOneRosterV1p2Property(
-    record.value,
-    "parentAssessmentLineItem",
-    path,
-    reference("assessmentLineItem"),
-  );
-  if (parent._tag === "err") return parent;
-  const scoreScale = optionalOneRosterV1p2Property(
-    record.value,
-    "scoreScale",
-    path,
-    reference("scoreScale"),
-  );
-  if (scoreScale._tag === "err") return scoreScale;
-  const resultValueMin = optionalOneRosterV1p2Property(
-    record.value,
-    "resultValueMin",
-    path,
-    parseOneRosterV1p2NumberAt,
-  );
-  if (resultValueMin._tag === "err") return resultValueMin;
-  const resultValueMax = optionalOneRosterV1p2Property(
-    record.value,
-    "resultValueMax",
-    path,
-    parseOneRosterV1p2NumberAt,
-  );
-  if (resultValueMax._tag === "err") return resultValueMax;
-  const learningObjectiveSet = optionalOneRosterV1p2Property(
-    record.value,
-    "learningObjectiveSet",
-    path,
-    (value, nestedPath) =>
-      parseOneRosterV1p2ArrayAt(value, nestedPath, parseLearningObjectiveSetAt),
-  );
-  if (learningObjectiveSet._tag === "err") return learningObjectiveSet;
-  return ok({
-    ...base.value,
-    title: title.value,
-    ...(description.value === undefined ? {} : { description: description.value }),
-    ...(classRef.value === undefined ? {} : { class: classRef.value }),
-    ...(parent.value === undefined ? {} : { parentAssessmentLineItem: parent.value }),
-    ...(scoreScale.value === undefined ? {} : { scoreScale: scoreScale.value }),
-    ...(resultValueMin.value === undefined ? {} : { resultValueMin: resultValueMin.value }),
-    ...(resultValueMax.value === undefined ? {} : { resultValueMax: resultValueMax.value }),
-    ...(learningObjectiveSet.value === undefined
-      ? {}
-      : { learningObjectiveSet: learningObjectiveSet.value }),
-  });
-}
-
-function parseAssessmentResultAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2AssessmentResult, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") return record;
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set([
-      "sourcedId",
-      "status",
-      "dateLastModified",
-      "metadata",
-      "assessmentLineItem",
-      "student",
-      "score",
-      "textScore",
-      "scoreDate",
-      "scoreScale",
-      "scorePercentile",
-      "scoreStatus",
-      "comment",
-      "learningObjectiveSet",
-      "inProgress",
-      "incomplete",
-      "late",
-      "missing",
-    ]),
-    path,
-  );
-  if (unknown._tag === "err") return unknown;
-  const base = parseOneRosterV1p2EntityBaseRecordAt(record.value, path);
-  if (base._tag === "err") return base;
-  const assessmentLineItem = requireOneRosterV1p2Property(
-    record.value,
-    "assessmentLineItem",
-    path,
-    reference("assessmentLineItem"),
-  );
-  if (assessmentLineItem._tag === "err") return assessmentLineItem;
-  const student = requireOneRosterV1p2Property(record.value, "student", path, reference("user"));
-  if (student._tag === "err") return student;
-  const score = optionalOneRosterV1p2Property(
-    record.value,
-    "score",
-    path,
-    parseOneRosterV1p2NumberAt,
-  );
-  if (score._tag === "err") return score;
-  const textScore = optionalOneRosterV1p2Property(
-    record.value,
-    "textScore",
-    path,
-    parseOneRosterV1p2StringAt,
-  );
-  if (textScore._tag === "err") return textScore;
-  const scoreDate = requireOneRosterV1p2Property(
-    record.value,
-    "scoreDate",
-    path,
-    parseOneRosterV1p2DateAt,
-  );
-  if (scoreDate._tag === "err") return scoreDate;
-  const scoreScale = optionalOneRosterV1p2Property(
-    record.value,
-    "scoreScale",
-    path,
-    reference("scoreScale"),
-  );
-  if (scoreScale._tag === "err") return scoreScale;
-  const scorePercentile = optionalOneRosterV1p2Property(
-    record.value,
-    "scorePercentile",
-    path,
-    parseOneRosterV1p2NumberAt,
-  );
-  if (scorePercentile._tag === "err") return scorePercentile;
-  const scoreStatus = requireOneRosterV1p2Property(
-    record.value,
-    "scoreStatus",
-    path,
-    (value, nestedPath) =>
-      parseOneRosterV1p2KnownOrExtensionTokenAt(value, nestedPath, [
-        "exempt",
-        "fully graded",
-        "not submitted",
-        "partially graded",
-        "submitted",
-      ] as const),
-  );
-  if (scoreStatus._tag === "err") return scoreStatus;
-  const comment = optionalOneRosterV1p2Property(
-    record.value,
-    "comment",
-    path,
-    parseOneRosterV1p2StringAt,
-  );
-  if (comment._tag === "err") return comment;
-  const learningObjectiveSet = optionalOneRosterV1p2Property(
-    record.value,
-    "learningObjectiveSet",
-    path,
-    (value, nestedPath) =>
-      parseOneRosterV1p2ArrayAt(value, nestedPath, parseLearningObjectiveScoreSetAt),
-  );
-  if (learningObjectiveSet._tag === "err") return learningObjectiveSet;
-  const booleanProperty = (property: string): Result<"true" | "false" | undefined, Diagnostics> =>
-    optionalOneRosterV1p2Property(record.value, property, path, parseOneRosterV1p2BooleanTokenAt);
-  const inProgress = booleanProperty("inProgress");
-  if (inProgress._tag === "err") return inProgress;
-  const incomplete = booleanProperty("incomplete");
-  if (incomplete._tag === "err") return incomplete;
-  const late = booleanProperty("late");
-  if (late._tag === "err") return late;
-  const missing = booleanProperty("missing");
-  if (missing._tag === "err") return missing;
-  return ok({
-    ...base.value,
-    assessmentLineItem: assessmentLineItem.value,
-    student: student.value,
-    scoreDate: scoreDate.value,
-    scoreStatus: scoreStatus.value,
-    ...(score.value === undefined ? {} : { score: score.value }),
-    ...(textScore.value === undefined ? {} : { textScore: textScore.value }),
-    ...(scoreScale.value === undefined ? {} : { scoreScale: scoreScale.value }),
-    ...(scorePercentile.value === undefined ? {} : { scorePercentile: scorePercentile.value }),
-    ...(comment.value === undefined ? {} : { comment: comment.value }),
-    ...(learningObjectiveSet.value === undefined
-      ? {}
-      : { learningObjectiveSet: learningObjectiveSet.value }),
-    ...(inProgress.value === undefined ? {} : { inProgress: inProgress.value }),
-    ...(incomplete.value === undefined ? {} : { incomplete: incomplete.value }),
-    ...(late.value === undefined ? {} : { late: late.value }),
-    ...(missing.value === undefined ? {} : { missing: missing.value }),
-  });
-}
-
-function parser<TValue>(
-  parseAt: (input: unknown, path: string) => Result<TValue, Diagnostics>,
-): RootParser<TValue> {
-  return (input) => parseAt(input, "$");
-}
+const assessmentObjectives = objectiveSchemas(
+  (value): value is OneRosterV1p2AssessmentLearningObjectiveSource =>
+    isLearningObjectiveSource(value),
+  "The assessment learning-objective source is not valid.",
+);
 
 /** Parse an Assessment Results Profile v1.0 assessment line item. */
 export const parseOneRosterV1p2AssessmentLineItem: RootParser<OneRosterV1p2AssessmentLineItem> =
-  parser(parseAssessmentLineItemAt);
+  entityParser(
+    Schema.Struct({
+      ...entityFields,
+      title: Schema.NonEmptyString,
+      description: Schema.optionalKey(Schema.NonEmptyString),
+      class: Schema.optionalKey(reference("class")),
+      parentAssessmentLineItem: Schema.optionalKey(reference("assessmentLineItem")),
+      scoreScale: Schema.optionalKey(reference("scoreScale")),
+      resultValueMin: Schema.optionalKey(finiteNumber),
+      resultValueMax: Schema.optionalKey(finiteNumber),
+      learningObjectiveSet: Schema.optionalKey(Schema.Array(assessmentObjectives.identifiers)),
+    }),
+  );
 
 /** Parse an Assessment Results Profile v1.0 assessment result. */
 export const parseOneRosterV1p2AssessmentResult: RootParser<OneRosterV1p2AssessmentResult> =
-  parser(parseAssessmentResultAt);
+  entityParser(
+    Schema.Struct({
+      ...entityFields,
+      assessmentLineItem: reference("assessmentLineItem"),
+      student: reference("user"),
+      score: Schema.optionalKey(finiteNumber),
+      textScore: Schema.optionalKey(Schema.NonEmptyString),
+      scoreDate: calendarDate,
+      scoreScale: Schema.optionalKey(reference("scoreScale")),
+      scorePercentile: Schema.optionalKey(finiteNumber),
+      scoreStatus,
+      comment: Schema.optionalKey(Schema.NonEmptyString),
+      learningObjectiveSet: Schema.optionalKey(Schema.Array(assessmentObjectives.scores)),
+      ...resultFlags,
+    }),
+  );

@@ -35,5 +35,7 @@ assert(
   "request URL failed",
 );
 assert(authorization.startsWith("OAuth "), "OAuth 1.0a authorization failed");
+const courses = await clientResult.value.collectAllCourses({ maxPages: 1, maxItems: 10 });
+assert(courses._tag === "ok" && courses.value.length === 0, "bounded collection failed");
 // oxlint-disable-next-line eslint/no-console -- SAFETY: this dev-only runtime lane reports its result.
 console.log("OneRoster 1.1 Node/Deno Web API portability passed.");

@@ -36,28 +36,38 @@ export function writeCsv(
       continue;
     }
 
-    const serializedFields: string[] = [];
-
-    for (let columnIndex = 0; columnIndex < row.length; columnIndex += 1) {
-      const field = row[columnIndex];
-
-      if (field === undefined) {
-        continue;
-      }
-
-      const serializedField = serializeCsvField(field, rowIndex + 1, columnIndex + 1);
-
-      if (serializedField._tag === "err") {
-        return serializedField;
-      }
-
-      serializedFields.push(serializedField.value);
-    }
-
-    serializedRows.push(serializedFields.join(","));
+    const line = writeCsvRow(row, rowIndex + 1);
+    if (line._tag === "err") return line;
+    serializedRows.push(line.value);
   }
 
   return ok(serializedRows.join(options.lineEnding ?? "\n"));
+}
+
+/** Encode a single row with its original document location. */
+export function writeCsvRow(
+  row: readonly string[],
+  rowNumber: number,
+): Result<string, CsvWriteDiagnostic> {
+  const serializedFields: string[] = [];
+
+  for (let columnIndex = 0; columnIndex < row.length; columnIndex += 1) {
+    const field = row[columnIndex];
+
+    if (field === undefined) {
+      continue;
+    }
+
+    const serializedField = serializeCsvField(field, rowNumber, columnIndex + 1);
+
+    if (serializedField._tag === "err") {
+      return serializedField;
+    }
+
+    serializedFields.push(serializedField.value);
+  }
+
+  return ok(serializedFields.join(","));
 }
 
 /** Serialize rows into UTF-8 encoded CSV bytes. */

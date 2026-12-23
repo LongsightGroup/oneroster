@@ -1,12 +1,15 @@
+import type { Result } from "./result.js";
+import type { RecordCodec } from "./one-roster-csv-record-row.js";
+import { orderedCells } from "./one-roster-csv-record-cell-write.js";
 import {
-  serializeCategoryRecord,
-  serializeLineItemLearningObjectiveIdRecord,
-  serializeLineItemRecord,
-  serializeLineItemScoreScaleRecord,
-  serializeResultLearningObjectiveIdRecord,
-  serializeResultRecord,
-  serializeResultScoreScaleRecord,
-  serializeScoreScaleRecord,
+  categoryCodec,
+  lineItemLearningObjectiveIdCodec,
+  lineItemCodec,
+  lineItemScoreScaleCodec,
+  resultLearningObjectiveIdCodec,
+  resultCodec,
+  resultScoreScaleCodec,
+  scoreScaleCodec,
 } from "./one-roster-csv-gradebook-record-engine.js";
 import type {
   OneRosterCategoryRecord,
@@ -19,10 +22,10 @@ import type {
   OneRosterScoreScaleRecord,
 } from "./one-roster-csv-gradebook-types.js";
 import {
-  serializeClassResourceRecord,
-  serializeCourseResourceRecord,
-  serializeResourceRecord,
-  serializeUserResourceRecord,
+  classResourceCodec,
+  courseResourceCodec,
+  resourceCodec,
+  userResourceCodec,
 } from "./one-roster-csv-resources-record-engine.js";
 import type {
   OneRosterClassResourceRecord,
@@ -31,15 +34,15 @@ import type {
   OneRosterUserResourceRecord,
 } from "./one-roster-csv-resources-types.js";
 import {
-  serializeAcademicSessionRecord,
-  serializeClassRecord,
-  serializeCourseRecord,
-  serializeDemographicsRecord,
-  serializeEnrollmentRecord,
-  serializeOrgRecord,
-  serializeRoleRecord,
-  serializeUserProfileRecord,
-  serializeUserRecord,
+  academicSessionCodec,
+  classCodec,
+  courseCodec,
+  demographicsCodec,
+  enrollmentCodec,
+  orgCodec,
+  roleCodec,
+  userProfileCodec,
+  userCodec,
 } from "./one-roster-csv-rostering-record-engine.js";
 import type {
   OneRosterAcademicSessionRecord,
@@ -86,53 +89,62 @@ export type OneRosterCsvSerializableFileName = keyof OneRosterCsvRecordByFileNam
 /** CSV-header-keyed object projection of one typed OneRoster CSV record. */
 export type OneRosterCsvRecordObject = Readonly<Record<string, string>>;
 
-type OneRosterCsvRecordSerializerMap = {
-  readonly [TFileName in OneRosterCsvSerializableFileName]: (
-    record: OneRosterCsvRecordByFileName[TFileName],
-  ) => readonly string[];
+type RecordCodecs = {
+  readonly [K in OneRosterCsvSerializableFileName]: RecordCodec<OneRosterCsvRecordByFileName[K]>;
 };
 
-const oneRosterRecordSerializers = {
-  "academicSessions.csv": serializeAcademicSessionRecord,
-  "categories.csv": serializeCategoryRecord,
-  "classes.csv": serializeClassRecord,
-  "classResources.csv": serializeClassResourceRecord,
-  "courseResources.csv": serializeCourseResourceRecord,
-  "courses.csv": serializeCourseRecord,
-  "demographics.csv": serializeDemographicsRecord,
-  "enrollments.csv": serializeEnrollmentRecord,
-  "lineItemLearningObjectiveIds.csv": serializeLineItemLearningObjectiveIdRecord,
-  "lineItems.csv": serializeLineItemRecord,
-  "lineItemScoreScales.csv": serializeLineItemScoreScaleRecord,
-  "orgs.csv": serializeOrgRecord,
-  "resources.csv": serializeResourceRecord,
-  "resultLearningObjectiveIds.csv": serializeResultLearningObjectiveIdRecord,
-  "results.csv": serializeResultRecord,
-  "resultScoreScales.csv": serializeResultScoreScaleRecord,
-  "roles.csv": serializeRoleRecord,
-  "scoreScales.csv": serializeScoreScaleRecord,
-  "userProfiles.csv": serializeUserProfileRecord,
-  "userResources.csv": serializeUserResourceRecord,
-  "users.csv": serializeUserRecord,
-} as const satisfies OneRosterCsvRecordSerializerMap;
+const codecs: RecordCodecs = {
+  "academicSessions.csv": academicSessionCodec,
+  "categories.csv": categoryCodec,
+  "classes.csv": classCodec,
+  "classResources.csv": classResourceCodec,
+  "courseResources.csv": courseResourceCodec,
+  "courses.csv": courseCodec,
+  "demographics.csv": demographicsCodec,
+  "enrollments.csv": enrollmentCodec,
+  "lineItemLearningObjectiveIds.csv": lineItemLearningObjectiveIdCodec,
+  "lineItems.csv": lineItemCodec,
+  "lineItemScoreScales.csv": lineItemScoreScaleCodec,
+  "orgs.csv": orgCodec,
+  "resources.csv": resourceCodec,
+  "resultLearningObjectiveIds.csv": resultLearningObjectiveIdCodec,
+  "results.csv": resultCodec,
+  "resultScoreScales.csv": resultScoreScaleCodec,
+  "roles.csv": roleCodec,
+  "scoreScales.csv": scoreScaleCodec,
+  "userProfiles.csv": userProfileCodec,
+  "userResources.csv": userResourceCodec,
+  "users.csv": userCodec,
+};
 
-/** Serialize one typed record into spec-defined CSV cells without metadata extension cells. */
+/** Select the typed row decoder paired with the file's serializer. */
+export function recordDecoder<K extends OneRosterCsvSerializableFileName>(fileName: K) {
+  return codecs[fileName].parse;
+}
+
+/** Select the checked encoder for the supplied table. */
+export function recordEncoder<K extends OneRosterCsvSerializableFileName>(
+  fileName: K,
+): (
+  record: OneRosterCsvRecordByFileName[K],
+) => Result<OneRosterCsvRecordObject, string | undefined> {
+  return codecs[fileName].encode;
+}
+
+/** Serialize one typed record into spec-defined CSV cells without metadata extension cells. Throws for invalid records. */
 export function oneRosterRecordToCsvCells<TFileName extends OneRosterCsvSerializableFileName>(
   fileName: TFileName,
   record: OneRosterCsvRecordByFileName[TFileName],
 ): readonly string[] {
-  const serialize = oneRosterRecordSerializers[fileName];
-
-  // SAFETY: `serialize` is selected by the same file-name key that constrains `record`.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return (serialize as (value: OneRosterCsvRecordByFileName[TFileName]) => readonly string[])(
-    record,
-  );
+  const columns = codecs[fileName].encode(record);
+  if (columns._tag === "err")
+    throw new Error("OneRoster CSV record does not match its table schema.");
+  return orderedCells(oneRosterCsvTableHeaders[fileName], columns.value);
 }
 
 /**
  * Project one typed record into canonical CSV header/value pairs, with sorted metadata fields.
- * Throws when caller-constructed metadata keys violate the OneRoster `metadata.*` invariant.
+ * Throws for invalid records or metadata keys outside the OneRoster `metadata.*` namespace.
  */
 export function oneRosterRecordToCsvObject<TFileName extends OneRosterCsvSerializableFileName>(
   fileName: TFileName,

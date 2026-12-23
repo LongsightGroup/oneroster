@@ -1,24 +1,12 @@
-import type { OneRosterCsvRecordBase } from "./one-roster-csv-record-types.js";
-
-/** Serialize common lifecycle cells in the spec-defined position. */
-export function commonRecordCells(record: OneRosterCsvRecordBase): readonly string[] {
-  if (record.lifecycle.mode === "bulk") {
-    return [record.sourcedId, "", ""];
-  }
-
-  return [record.sourcedId, record.lifecycle.status, record.lifecycle.dateLastModified];
-}
-
-/** Serialize an optional scalar field as a CSV cell. */
-export function optionalCell(value: string | number | boolean | undefined): string {
-  if (value === undefined) {
-    return "";
-  }
-
-  return String(value);
-}
-
-/** Serialize a list field as a comma-delimited OneRoster CSV cell. */
-export function listCell(values: ReadonlyArray<string | number>): string {
-  return values.join(",");
+/** Select cells by the binding's canonical headers, independent of schema property order. */
+export function orderedCells(
+  headers: readonly string[],
+  columns: Readonly<Record<string, string>>,
+): readonly string[] {
+  return headers.map((header) => {
+    const value = columns[header];
+    if (value === undefined)
+      throw new Error("OneRoster CSV record serializer/header invariant violated.");
+    return value;
+  });
 }

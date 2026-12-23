@@ -95,6 +95,35 @@ describe("OneRoster 1.1 OAuth 1.0a authorizer", () => {
     expect(JSON.stringify(failedResult)).not.toContain("kd94hf93k423kf44");
   });
 
+  it("treats a throwing host authorizer as a terminal failure before fetch", async () => {
+    let attempts = 0;
+    let fetches = 0;
+    const client = createOneRosterV1p1RosteringClient({
+      baseUrl: "https://provider.example/ims/oneroster/v1p1",
+      authorizer: () => {
+        attempts += 1;
+        throw new Error("private authorization detail");
+      },
+      retryPolicy: { maxAttempts: 2, maxElapsedMilliseconds: 1000 },
+      fetch: async () => {
+        fetches += 1;
+        return Response.json({ users: [] });
+      },
+    });
+    if (client._tag === "err") throw new Error("Expected valid v1.1 client.");
+    const result = await client.value.getAllUsers({});
+    expect(result).toMatchObject({
+      _tag: "err",
+      error: {
+        _tag: "OneRosterV1p1AuthorizationRestError",
+        authorization: { code: "authorization_failed" },
+      },
+    });
+    expect(attempts).toBe(1);
+    expect(fetches).toBe(0);
+    expect(JSON.stringify(result)).not.toContain("private authorization detail");
+  });
+
   it("rejects incomplete credentials without retaining them", () => {
     const result = createOneRosterV1p1OAuth1Authorizer({
       credentials: {

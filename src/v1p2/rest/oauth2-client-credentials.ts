@@ -1,3 +1,7 @@
+import { parseRestJson } from "../../rest/json.js";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { fromRestResult, isOneRosterRestAbortCause, runRestEffect } from "../../rest/effect.js";
 import { err, ok, type Result } from "../../result.js";
 import {
   createOneRosterV1p2AccessToken,
@@ -27,11 +31,15 @@ interface CachedAccessToken {
   readonly safeUntil: number;
 }
 
-interface ParsedTokenResponse {
-  readonly accessToken: string;
-  readonly expiresInSeconds: number;
-  readonly scopes: ReadonlyArray<string>;
-}
+// A guard keeps the rejected token and any schema issues out of the public error.
+const isTokenResponse = Schema.is(
+  Schema.Struct({
+    access_token: Schema.NonEmptyString,
+    token_type: Schema.String.check(Schema.makeFilter((value) => value.toLowerCase() === "bearer")),
+    expires_in: Schema.Int.check(Schema.isGreaterThan(0)),
+    scope: Schema.optionalKey(Schema.String),
+  }),
+);
 
 /**
  * Create a Web-API-only OAuth 2 client-credentials provider.
@@ -45,43 +53,49 @@ export function createOneRosterV1p2OAuth2ClientCredentialsProvider(
 ): Result<OneRosterV1p2AccessTokenProvider, OneRosterV1p2AuthenticationError> {
   const configuration = validateOptions(options);
   if (configuration._tag === "err") return configuration;
-  const configuredScopes = configuration.value.scopes;
-  const clock = options.clock ?? Date.now;
-  const expirationSkewSeconds = options.expirationSkewSeconds ?? 60;
+  const configured = configuration.value;
+  const clock = configured.clock ?? Date.now;
+  const expirationSkewSeconds = configured.expirationSkewSeconds ?? 60;
   const cache = new Map<string, CachedAccessToken>();
   const inFlight = new Map<
     string,
-    Promise<Result<OneRosterV1p2AccessToken, OneRosterV1p2AuthenticationError>>
+    Effect.Effect<OneRosterV1p2AccessToken, OneRosterV1p2AuthenticationError>
   >();
+  const now = Effect.try({ try: clock, catch: () => authenticationError("token_failed") });
 
-  const provider: OneRosterV1p2AccessTokenProvider = async (requestedScopes, signal) => {
-    if (signal.aborted) return err(authenticationError("cancelled"));
-    const normalizedScopes = normalizeRequestedScopes(requestedScopes, configuredScopes);
-    if (normalizedScopes === undefined) return err(authenticationError("invalid_configuration"));
-    const key = normalizedScopes.join("\u001f");
-    const now = clock();
-    const cached = cache.get(key);
-    if (cached !== undefined && cached.safeUntil > now) return ok(cached.token);
-    const current = inFlight.get(key);
-    if (current !== undefined) return current;
+  const acquire = (requestedScopes: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const scopes = normalizeRequestedScopes(requestedScopes, configured.scopes);
+      if (scopes === undefined)
+        return yield* Effect.fail(authenticationError("invalid_configuration"));
+      const key = scopes.join("\u001f");
+      const cached = cache.get(key);
+      if (cached !== undefined && cached.safeUntil > (yield* now)) return cached.token;
+      const current = inFlight.get(key);
+      if (current !== undefined) return yield* current;
 
-    const request = fetchAccessToken(options, normalizedScopes, signal).then((result) => {
-      if (result._tag === "ok") {
+      // Share only the active request. Expiration is determined by the issuer and the host clock.
+      const refresh = Effect.gen(function* () {
+        const { token, expiresInSeconds } = yield* fetchAccessToken(configured, scopes);
         const safeUntil =
-          clock() + Math.max(0, result.value.expiresInSeconds - expirationSkewSeconds) * 1000;
-        cache.set(key, { token: result.value.token, safeUntil });
-        return ok(result.value.token);
-      }
-      return result;
+          (yield* now) + Math.max(0, expiresInSeconds - expirationSkewSeconds) * 1000;
+        cache.set(key, { token, safeUntil });
+        return token;
+      });
+      const shared = yield* Effect.cached(
+        Effect.ensuring(
+          refresh,
+          Effect.sync(() => {
+            inFlight.delete(key);
+          }),
+        ),
+      );
+      inFlight.set(key, shared);
+      return yield* shared;
     });
-    inFlight.set(key, request);
-    try {
-      return await request;
-    } finally {
-      if (inFlight.get(key) === request) inFlight.delete(key);
-    }
-  };
-  return ok(provider);
+  return ok((scopes, signal) =>
+    runRestEffect(acquire(scopes), signal, () => authenticationError("cancelled")),
+  );
 }
 
 function validateOptions(
@@ -109,96 +123,51 @@ function validateOptions(
   return ok({ ...options, scopes });
 }
 
-async function fetchAccessToken(
+function fetchAccessToken(
   options: OneRosterV1p2OAuth2ClientCredentialsOptions,
   scopes: ReadonlyArray<string>,
-  signal: AbortSignal,
-): Promise<
-  Result<
-    { readonly token: CachedAccessToken["token"]; readonly expiresInSeconds: number },
-    OneRosterV1p2AuthenticationError
-  >
-> {
-  const form = new URLSearchParams({ grant_type: "client_credentials", scope: scopes.join(" ") });
-  const headers = new Headers({
-    "Content-Type": "application/x-www-form-urlencoded",
-    Accept: "application/json",
-  });
-  if (options.clientAuthentication === "client_secret_basic") {
-    headers.set(
-      "Authorization",
-      `Basic ${encodeBasicCredentials(options.clientId, options.clientSecret)}`,
-    );
-  } else {
-    form.set("client_id", options.clientId);
-    form.set("client_secret", options.clientSecret);
-  }
-  let response: Response;
-  try {
-    response = await options.fetch(options.tokenEndpoint, {
-      method: "POST",
-      headers,
-      body: form.toString(),
-      signal,
+) {
+  return Effect.gen(function* () {
+    const form = new URLSearchParams({ grant_type: "client_credentials", scope: scopes.join(" ") });
+    const headers = new Headers({
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
     });
-  } catch (cause: unknown) {
-    if (signal.aborted || isAbortCause(cause)) return err(authenticationError("cancelled"));
-    return err(authenticationError("token_failed"));
-  }
-  let responseText: string;
-  try {
-    responseText = await response.text();
-  } catch (cause: unknown) {
-    if (signal.aborted || isAbortCause(cause)) return err(authenticationError("cancelled"));
-    return err(authenticationError("token_failed"));
-  }
-  if (!response.ok) return err(authenticationError("token_failed"));
-  let body: unknown;
-  try {
-    body = JSON.parse(responseText);
-  } catch {
-    return err(authenticationError("token_invalid"));
-  }
-  const parsed = parseTokenResponse(body, scopes);
-  if (parsed._tag === "err") return parsed;
-  const token = createOneRosterV1p2AccessToken(parsed.value.accessToken);
-  if (token._tag === "err") return token;
-  return ok({ token: token.value, expiresInSeconds: parsed.value.expiresInSeconds });
-}
-
-function parseTokenResponse(
-  input: unknown,
-  requestedScopes: ReadonlyArray<string>,
-): Result<ParsedTokenResponse, OneRosterV1p2AuthenticationError> {
-  const body = asRecord(input);
-  if (
-    body === undefined ||
-    typeof body["access_token"] !== "string" ||
-    body["access_token"].length === 0 ||
-    typeof body["token_type"] !== "string" ||
-    body["token_type"].toLowerCase() !== "bearer" ||
-    typeof body["expires_in"] !== "number" ||
-    !Number.isSafeInteger(body["expires_in"]) ||
-    body["expires_in"] <= 0
-  ) {
-    return err(authenticationError("token_invalid"));
-  }
-  let returnedScopes = requestedScopes;
-  if (body["scope"] !== undefined) {
-    if (typeof body["scope"] !== "string") return err(authenticationError("token_invalid"));
-    const parsedScopes = normalizeScopeList(
-      body["scope"].split(/\s+/).filter((scope) => scope.length > 0),
-    );
-    if (parsedScopes === undefined) return err(authenticationError("token_invalid"));
-    returnedScopes = parsedScopes;
-    if (requestedScopes.some((scope) => !returnedScopes.includes(scope))) {
-      return err(authenticationError("token_invalid"));
+    if (options.clientAuthentication === "client_secret_basic") {
+      headers.set(
+        "Authorization",
+        `Basic ${encodeBasicCredentials(options.clientId, options.clientSecret)}`,
+      );
+    } else {
+      form.set("client_id", options.clientId);
+      form.set("client_secret", options.clientSecret);
     }
-  }
-  return ok({
-    accessToken: body["access_token"],
-    expiresInSeconds: body["expires_in"],
-    scopes: returnedScopes,
+    const { accepted, text } = yield* Effect.tryPromise({
+      try: async (signal) => {
+        const response = await options.fetch(options.tokenEndpoint, {
+          method: "POST",
+          headers,
+          body: form.toString(),
+          signal,
+        });
+        return { accepted: response.ok, text: await response.text() };
+      },
+      catch: (cause) =>
+        authenticationError(isOneRosterRestAbortCause(cause) ? "cancelled" : "token_failed"),
+    });
+    if (!accepted) return yield* Effect.fail(authenticationError("token_failed"));
+    const body = yield* parseRestJson(text).pipe(
+      Effect.mapError(() => authenticationError("token_invalid")),
+    );
+    if (!isTokenResponse(body)) return yield* Effect.fail(authenticationError("token_invalid"));
+    if (body.scope !== undefined) {
+      const granted = new Set(body.scope.split(/\s+/));
+      if (scopes.some((scope) => !granted.has(scope))) {
+        return yield* Effect.fail(authenticationError("token_invalid"));
+      }
+    }
+    const token = yield* fromRestResult(createOneRosterV1p2AccessToken(body.access_token));
+    return { token, expiresInSeconds: body.expires_in };
   });
 }
 
@@ -236,12 +205,6 @@ function isHttpsUrl(value: string): boolean {
   }
 }
 
-function asRecord(input: unknown): Readonly<Record<string, unknown>> | undefined {
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the guard establishes a non-array object boundary for unknown JSON.
-  return input as Readonly<Record<string, unknown>>;
-}
-
 function authenticationError(
   code: OneRosterV1p2AuthenticationError["code"],
 ): OneRosterV1p2AuthenticationError {
@@ -252,10 +215,4 @@ function authenticationError(
     cancelled: "The OAuth access-token request was cancelled.",
   };
   return { _tag: "OneRosterV1p2AuthenticationError", code, message: messages[code] };
-}
-
-function isAbortCause(cause: unknown): boolean {
-  return (
-    typeof cause === "object" && cause !== null && "name" in cause && cause.name === "AbortError"
-  );
 }

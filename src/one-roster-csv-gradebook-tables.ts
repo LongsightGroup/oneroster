@@ -1,30 +1,23 @@
+import type { GradebookPackageRecords } from "./one-roster-csv-gradebook-types.js";
 import type { OneRosterCsvPackage } from "./one-roster-csv-package.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import {
   defineProfileTables,
-  defineOneRosterCsvRecordSerializer,
+  tableCodec,
   iterateProfileTableRecords,
   type OneRosterCsvRecordSet,
   type OneRosterCsvRecordTableDefinition,
 } from "./one-roster-csv-record-tables.js";
 import type { OneRosterCsvRecordBase } from "./one-roster-csv-record-types.js";
 import {
-  parseCategoryRecord,
-  parseLineItemLearningObjectiveIdRecord,
-  parseLineItemRecord,
-  parseLineItemScoreScaleRecord,
-  parseResultLearningObjectiveIdRecord,
-  parseResultRecord,
-  parseResultScoreScaleRecord,
-  parseScoreScaleRecord,
-  serializeCategoryRecord,
-  serializeLineItemLearningObjectiveIdRecord,
-  serializeLineItemRecord,
-  serializeLineItemScoreScaleRecord,
-  serializeResultLearningObjectiveIdRecord,
-  serializeResultRecord,
-  serializeResultScoreScaleRecord,
-  serializeScoreScaleRecord,
+  categoryCodec,
+  lineItemLearningObjectiveIdCodec,
+  lineItemCodec,
+  lineItemScoreScaleCodec,
+  resultLearningObjectiveIdCodec,
+  resultCodec,
+  resultScoreScaleCodec,
+  scoreScaleCodec,
 } from "./one-roster-csv-gradebook-record-engine.js";
 import {
   categoryHeaders,
@@ -53,8 +46,6 @@ import type {
   OneRosterCsvPackageWriteDiagnostic,
   OneRosterCsvWritableDataTable,
 } from "./one-roster-csv-package-writer.js";
-
-export type GradebookPackageRecords = Omit<OneRosterCsvGradebookPackage, "rosteringPackage">;
 
 export type GradebookRecordSet<TRecord extends OneRosterCsvGradebookRecordBase> =
   OneRosterCsvRecordSet<
@@ -89,64 +80,56 @@ const gradebookProfileTables = defineProfileTables<
     headers: categoryHeaders,
     getRecords: (packageValue) => packageValue.categories,
     getIndex: (indexes) => indexes.categoriesBySourcedId,
-    parse: parseCategoryRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeCategoryRecord),
+    ...tableCodec(categoryCodec),
   },
   lineItems: {
     fileName: "lineItems.csv",
     headers: lineItemHeaders,
     getRecords: (packageValue) => packageValue.lineItems,
     getIndex: (indexes) => indexes.lineItemsBySourcedId,
-    parse: parseLineItemRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeLineItemRecord),
+    ...tableCodec(lineItemCodec),
   },
   results: {
     fileName: "results.csv",
     headers: resultHeaders,
     getRecords: (packageValue) => packageValue.results,
     getIndex: (indexes) => indexes.resultsBySourcedId,
-    parse: parseResultRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeResultRecord),
+    ...tableCodec(resultCodec),
   },
   scoreScales: {
     fileName: "scoreScales.csv",
     headers: scoreScaleHeaders,
     getRecords: (packageValue) => packageValue.scoreScales,
     getIndex: (indexes) => indexes.scoreScalesBySourcedId,
-    parse: parseScoreScaleRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeScoreScaleRecord),
+    ...tableCodec(scoreScaleCodec),
   },
   lineItemLearningObjectiveIds: {
     fileName: "lineItemLearningObjectiveIds.csv",
     headers: lineItemLearningObjectiveIdHeaders,
     getRecords: (packageValue) => packageValue.lineItemLearningObjectiveIds,
     getIndex: (indexes) => indexes.lineItemLearningObjectiveIdsBySourcedId,
-    parse: parseLineItemLearningObjectiveIdRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeLineItemLearningObjectiveIdRecord),
+    ...tableCodec(lineItemLearningObjectiveIdCodec),
   },
   lineItemScoreScales: {
     fileName: "lineItemScoreScales.csv",
     headers: lineItemScoreScaleHeaders,
     getRecords: (packageValue) => packageValue.lineItemScoreScales,
     getIndex: (indexes) => indexes.lineItemScoreScalesBySourcedId,
-    parse: parseLineItemScoreScaleRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeLineItemScoreScaleRecord),
+    ...tableCodec(lineItemScoreScaleCodec),
   },
   resultLearningObjectiveIds: {
     fileName: "resultLearningObjectiveIds.csv",
     headers: resultLearningObjectiveIdHeaders,
     getRecords: (packageValue) => packageValue.resultLearningObjectiveIds,
     getIndex: (indexes) => indexes.resultLearningObjectiveIdsBySourcedId,
-    parse: parseResultLearningObjectiveIdRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeResultLearningObjectiveIdRecord),
+    ...tableCodec(resultLearningObjectiveIdCodec),
   },
   resultScoreScales: {
     fileName: "resultScoreScales.csv",
     headers: resultScoreScaleHeaders,
     getRecords: (packageValue) => packageValue.resultScoreScales,
     getIndex: (indexes) => indexes.resultScoreScalesBySourcedId,
-    parse: parseResultScoreScaleRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeResultScoreScaleRecord),
+    ...tableCodec(resultScoreScaleCodec),
   },
 });
 
@@ -176,12 +159,7 @@ export function parseGradebookPackageRecords(
 }
 
 /** Build sourcedId lookup indexes for every registered gradebook table. */
-export function buildGradebookReferenceIndexes(
-  packageValue: OneRosterCsvGradebookPackage,
-  diagnostics: OneRosterCsvPackageDiagnostic[],
-): OneRosterCsvGradebookReferenceIndexes {
-  return gradebookProfileTables.buildReferenceIndexes(packageValue, diagnostics);
-}
+export const buildGradebookReferenceIndexes = gradebookProfileTables.buildReferenceIndexes;
 
 /** Write every registered gradebook table into package-ready CSV tables. */
 export function writeGradebookPackageTables(
@@ -200,3 +178,9 @@ export function iterateGradebookPackageTables(
 }> {
   return iterateProfileTableRecords(gradebookProfileTables, gradebookPackage);
 }
+
+/** Prepare gradebook rows for incremental encoding. */
+export const planGradebookTables = gradebookProfileTables.planPackageTables;
+
+/** Create independent table storage for streamed validation. */
+export const openGradebookTables = gradebookProfileTables.openTables;

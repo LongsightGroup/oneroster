@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import { runRestEffect } from "../../rest/effect.js";
 import { err, ok, type Result } from "../../result.js";
 import type {
   OneRosterV1p1AuthorizationError,
@@ -29,51 +31,45 @@ export function createOneRosterV1p1OAuth1Authorizer(
 ): Result<OneRosterV1p1RequestAuthorizer, OneRosterV1p1AuthorizationError> {
   const options = parseOptions(input);
   if (options._tag === "err") return options;
-  return ok(async ({ request, signal }) => {
-    if (signal.aborted) return err(authorizationError("cancelled"));
-    let nonce: unknown;
-    let timestamp: unknown;
-    try {
-      nonce = options.value.nonce();
-      timestamp = options.value.clock();
-    } catch {
-      return err(authorizationError("signing_failed"));
-    }
-    if (
-      typeof nonce !== "string" ||
-      nonce.length === 0 ||
-      typeof timestamp !== "number" ||
-      !Number.isSafeInteger(timestamp) ||
-      timestamp < 0
-    ) {
-      return err(authorizationError("signing_failed"));
-    }
-    const oauthParameters: Array<readonly [string, string]> = [
-      ["oauth_consumer_key", options.value.credentials.consumerKey],
-      ["oauth_nonce", nonce],
-      ["oauth_signature_method", "HMAC-SHA1"],
-      ["oauth_timestamp", String(timestamp)],
-      ["oauth_version", "1.0"],
-      ...(options.value.credentials.token === undefined
-        ? []
-        : ([["oauth_token", options.value.credentials.token]] as const)),
-    ];
-    let signature: string;
-    try {
-      signature = await signRequest(
-        request,
-        oauthParameters,
-        options.value.credentials,
-        options.value.crypto,
-      );
-    } catch {
-      return err(authorizationError(signal.aborted ? "cancelled" : "signing_failed"));
-    }
-    if (signal.aborted) return err(authorizationError("cancelled"));
-    return ok({
-      Authorization: authorizationHeader([...oauthParameters, ["oauth_signature", signature]]),
+  const { credentials, nonce: nextNonce, clock, crypto: cryptoValue } = options.value;
+  const sign = (request: Request) =>
+    Effect.gen(function* () {
+      const { nonce, timestamp } = yield* Effect.try({
+        try: () => ({ nonce: nextNonce(), timestamp: clock() }),
+        catch: signingFailed,
+      });
+      if (
+        typeof nonce !== "string" ||
+        nonce.length === 0 ||
+        typeof timestamp !== "number" ||
+        !Number.isSafeInteger(timestamp) ||
+        timestamp < 0
+      ) {
+        return yield* Effect.fail(signingFailed());
+      }
+      const oauthParameters: Array<readonly [string, string]> = [
+        ["oauth_consumer_key", credentials.consumerKey],
+        ["oauth_nonce", nonce],
+        ["oauth_signature_method", "HMAC-SHA1"],
+        ["oauth_timestamp", String(timestamp)],
+        ["oauth_version", "1.0"],
+        ...(credentials.token === undefined ? [] : ([["oauth_token", credentials.token]] as const)),
+      ];
+      const signature = yield* Effect.tryPromise({
+        try: () => signRequest(request, oauthParameters, credentials, cryptoValue),
+        catch: signingFailed,
+      });
+      return {
+        Authorization: authorizationHeader([...oauthParameters, ["oauth_signature", signature]]),
+      };
     });
-  });
+  return ok(({ request, signal }) =>
+    runRestEffect(sign(request), signal, () => authorizationError("cancelled")),
+  );
+}
+
+function signingFailed(): OneRosterV1p1AuthorizationError {
+  return authorizationError("signing_failed");
 }
 
 interface ParsedOptions {

@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 /** Canonical OneRoster 1.2 CSV data file names, excluding manifest.csv. */
 export const oneRosterCsvDataFileNames = [
   "academicSessions.csv",
@@ -35,15 +37,15 @@ export const oneRosterCsvFileNames: readonly OneRosterCsvFileName[] = [
   ...oneRosterCsvDataFileNames,
 ];
 
-const oneRosterCsvDataFileNameSet = new Set<string>(oneRosterCsvDataFileNames);
-const oneRosterCsvFileNameSet = new Set<string>(oneRosterCsvFileNames);
+const isDataFile = Schema.is(Schema.Literals(oneRosterCsvDataFileNames));
+const isFile = Schema.is(Schema.Literals(oneRosterCsvFileNames));
 
 /** Return whether a string is a canonical OneRoster 1.2 CSV data file name. */
 export function isOneRosterCsvDataFileName(input: string): input is OneRosterCsvDataFileName {
-  return oneRosterCsvDataFileNameSet.has(input);
+  return isDataFile(input);
 }
 
 /** Return whether a string is a canonical OneRoster 1.2 CSV file name. */
 export function isOneRosterCsvFileName(input: string): input is OneRosterCsvFileName {
-  return oneRosterCsvFileNameSet.has(input);
+  return isFile(input);
 }

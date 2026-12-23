@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+
 declare const oneRosterGuidSymbol: unique symbol;
 declare const oneRosterDateSymbol: unique symbol;
 declare const oneRosterDateTimeSymbol: unique symbol;
@@ -34,148 +36,97 @@ const floatPattern = /^-?(?:(?:\d+\.?\d*)|(?:\.\d+))(?:[eE][+-]?\d+)?$/u;
 const integerPattern = /^-?(?:0|[1-9]\d*)$/u;
 const yearPattern = /^\d{4}$/u;
 
-/** Parse a string into a OneRoster GUID, returning undefined when the value is not valid. */
+// Compile once for all profiles. CSV dates and numbers have stricter lexical rules than REST.
+/** Check a decoded OneRoster GUID value. */
+export const isGuid = Schema.is(
+  Schema.String.pipe(Schema.refine((value): value is OneRosterGuid => guidPattern.test(value))),
+);
+
+/** Check a decoded OneRoster Year value. */
+export const isYear = Schema.is(
+  Schema.String.pipe(Schema.refine((value): value is OneRosterYear => yearPattern.test(value))),
+);
+
+/** Check a decoded OneRoster Date value. */
+export const isDate = Schema.is(
+  Schema.String.pipe(Schema.refine((value): value is OneRosterDate => isValidDateText(value))),
+);
+
+/** Check a decoded OneRoster DateTime value. */
+export const isDateTime = Schema.is(
+  Schema.String.pipe(
+    Schema.refine((value): value is OneRosterDateTime => isValidDateTimeText(value)),
+  ),
+);
+const isFloatText = Schema.is(Schema.String.check(Schema.isPattern(floatPattern)));
+const isIntegerText = Schema.is(Schema.String.check(Schema.isPattern(integerPattern)));
+
+/** Check a decoded OneRoster Float value. */
+export const isFloat = Schema.is(
+  Schema.Number.pipe(Schema.refine((value): value is OneRosterFloat => Number.isFinite(value))),
+);
+
+/** Check a decoded OneRoster Integer value. */
+export const isInteger = Schema.is(
+  Schema.Number.pipe(
+    Schema.refine((value): value is OneRosterInteger => Number.isSafeInteger(value)),
+  ),
+);
+const isBooleanToken = Schema.is(Schema.Literals(["true", "false"]));
+
+/** Validate the CSV character set and length for a sourced identifier. */
 export function parseOneRosterGuid(input: string): OneRosterGuid | undefined {
-  if (!guidPattern.test(input)) {
-    return undefined;
-  }
-
-  // SAFETY: The regex enforces the OneRoster GUID length and permitted character set.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return input as OneRosterGuid;
+  return isGuid(input) ? input : undefined;
 }
 
-/** Parse a string into a OneRoster Date, returning undefined when the value is not valid. */
+/** Validate an exact YYYY-MM-DD calendar date. */
 export function parseOneRosterDate(input: string): OneRosterDate | undefined {
-  if (!isValidDateText(input)) {
-    return undefined;
-  }
-
-  // SAFETY: The date parser enforces exact YYYY-MM-DD shape and calendar validity.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return input as OneRosterDate;
+  return isDate(input) ? input : undefined;
 }
 
-/** Parse a string into a OneRoster UTC DateTime, returning undefined when invalid. */
+/** Validate a UTC timestamp with exactly three fractional digits. */
 export function parseOneRosterDateTime(input: string): OneRosterDateTime | undefined {
-  const match = dateTimePattern.exec(input);
-
-  if (match === null) {
-    return undefined;
-  }
-
-  const year = parseMatchedInteger(match, 1);
-  const month = parseMatchedInteger(match, 2);
-  const day = parseMatchedInteger(match, 3);
-  const hour = parseMatchedInteger(match, 4);
-  const minute = parseMatchedInteger(match, 5);
-  const second = parseMatchedInteger(match, 6);
-
-  if (
-    year === undefined ||
-    month === undefined ||
-    day === undefined ||
-    hour === undefined ||
-    minute === undefined ||
-    second === undefined ||
-    !isValidDateParts(year, month, day) ||
-    hour > 23 ||
-    minute > 59 ||
-    second > 59
-  ) {
-    return undefined;
-  }
-
-  // SAFETY: The parser enforces exact UTC DateTime shape, calendar validity, and time ranges.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return input as OneRosterDateTime;
+  return isDateTime(input) ? input : undefined;
 }
 
-/** Parse a string into a OneRoster Float, returning undefined when invalid. */
+/** Parse a finite decimal, including CSV exponent notation. */
 export function parseOneRosterFloat(input: string): OneRosterFloat | undefined {
-  if (!floatPattern.test(input)) {
-    return undefined;
-  }
-
+  if (!isFloatText(input)) return undefined;
   const value = Number(input);
-
-  if (!Number.isFinite(value)) {
-    return undefined;
-  }
-
-  // SAFETY: The regex and finite check establish the OneRoster finite base-10 number invariant.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return value as OneRosterFloat;
+  return isFloat(value) ? value : undefined;
 }
 
-/** Parse a string into a OneRoster Year, returning undefined when the value is not valid. */
+/** Validate a four-digit year. */
 export function parseOneRosterYear(input: string): OneRosterYear | undefined {
-  if (!yearPattern.test(input)) {
-    return undefined;
-  }
-
-  // SAFETY: The regex enforces the exact OneRoster YYYY year form.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return input as OneRosterYear;
+  return isYear(input) ? input : undefined;
 }
 
-/** Parse a string into a OneRoster Integer, returning undefined when invalid. */
+/** Parse a safe base-10 integer without leading zeros. */
 export function parseOneRosterInteger(input: string): OneRosterInteger | undefined {
-  if (!integerPattern.test(input)) {
-    return undefined;
-  }
-
+  if (!isIntegerText(input)) return undefined;
   const value = Number(input);
-
-  if (!Number.isSafeInteger(value)) {
-    return undefined;
-  }
-
-  // SAFETY: The regex and safe-integer check establish the OneRoster integer invariant.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return value as OneRosterInteger;
+  return isInteger(value) ? value : undefined;
 }
 
-/** Parse a OneRoster true/false vocabulary token into a boolean. */
+/** Parse the case-sensitive CSV boolean vocabulary. */
 export function parseOneRosterBooleanToken(input: string): boolean | undefined {
-  if (input === "true") {
-    return true;
-  }
+  return isBooleanToken(input) ? input === "true" : undefined;
+}
 
-  if (input === "false") {
-    return false;
-  }
-
-  return undefined;
+function isValidDateTimeText(input: string): boolean {
+  const match = dateTimePattern.exec(input);
+  return (
+    match !== null &&
+    isValidDateParts(Number(match[1]), Number(match[2]), Number(match[3])) &&
+    Number(match[4]) <= 23 &&
+    Number(match[5]) <= 59 &&
+    Number(match[6]) <= 59
+  );
 }
 
 function isValidDateText(input: string): boolean {
   const match = datePattern.exec(input);
-
-  if (match === null) {
-    return false;
-  }
-
-  const year = parseMatchedInteger(match, 1);
-  const month = parseMatchedInteger(match, 2);
-  const day = parseMatchedInteger(match, 3);
-
-  return (
-    year !== undefined &&
-    month !== undefined &&
-    day !== undefined &&
-    isValidDateParts(year, month, day)
-  );
-}
-
-function parseMatchedInteger(match: RegExpExecArray, index: number): number | undefined {
-  const value = match[index];
-
-  if (value === undefined) {
-    return undefined;
-  }
-
-  return Number.parseInt(value, 10);
+  return match !== null && isValidDateParts(Number(match[1]), Number(match[2]), Number(match[3]));
 }
 
 function isValidDateParts(year: number, month: number, day: number): boolean {

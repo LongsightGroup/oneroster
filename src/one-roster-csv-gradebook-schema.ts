@@ -1,3 +1,4 @@
+import { csvVocabulary } from "./one-roster-csv-vocabulary.js";
 import type { OneRosterCsvGradebookFileName } from "./one-roster-csv-gradebook-types.js";
 
 /** Spec-defined headers for categories.csv in exact order. */
@@ -115,13 +116,13 @@ export const gradebookTableHeaders: Readonly<
 };
 
 /** OneRoster learning objective source vocabulary values. */
-export const learningObjectiveSourceValues = ["case", "unknown"] as const;
+export const learningObjectiveSourceValues = csvVocabulary(["case", "unknown"]);
 
 /** OneRoster results.csv scoreStatus vocabulary values. */
-export const resultScoreStatusValues = [
+export const resultScoreStatusValues = csvVocabulary([
   "exempt",
   "fully graded",
   "not submitted",
   "partially graded",
   "submitted",
-] as const;
+]);

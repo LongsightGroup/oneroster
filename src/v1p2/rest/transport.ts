@@ -1,14 +1,13 @@
+import { createOneRosterRestMechanics } from "../../rest/transport-service.js";
 import { err, ok, type Result } from "../../result.js";
 import {
   readOneRosterV1p2BearerValue,
-  type OneRosterV1p2AccessToken,
   type OneRosterV1p2AuthenticationError,
 } from "./access-token.js";
 import type { OneRosterV1p2ClientConfiguration } from "./client-configuration.js";
 import { createOneRosterV1p2ClientConfiguration } from "./client-configuration.js";
 import type { OneRosterV1p2ConfigurationError, OneRosterV1p2RestError } from "./error.js";
-import type { OneRosterV1p2StatusInfo } from "../model/status.js";
-import { parseOneRosterV1p2StatusInfo } from "../model/status.js";
+import { readHttpStatusInfo } from "../model/status.js";
 import type { OneRosterV1p2Operation } from "./operation.js";
 import { parseOneRosterV1p2PageMetadata, type OneRosterV1p2Page } from "./page.js";
 import {
@@ -18,9 +17,7 @@ import {
 } from "./query.js";
 import type { OneRosterV1p2PayloadDiagnostic } from "../model/json-value.js";
 import {
-  createOneRosterRestMechanics,
-  isOneRosterRestAbortCause,
-  isOneRosterRestJsonContentType,
+  type OneRosterRestMechanicsConfiguration,
   type OneRosterRestCollectionBounds,
   type OneRosterRestIterationBounds,
   type OneRosterRestCollectionRequest,
@@ -88,66 +85,74 @@ export interface OneRosterV1p2RestTransport {
 export function createOneRosterV1p2RestTransport(
   input: unknown,
 ): Result<OneRosterV1p2RestTransport, OneRosterV1p2ConfigurationError> {
-  const configuration = createOneRosterV1p2ClientConfiguration(input);
-  if (configuration._tag === "err") return configuration;
-  const value = configuration.value;
+  const settings = createOneRosterV1p2TransportConfiguration(input);
+  if (settings._tag === "err") return settings;
   return ok(
     createOneRosterRestMechanics<
       OneRosterV1p2Operation,
       OneRosterV1p2Query,
       OneRosterV1p2RestError,
       OneRosterV1p2PayloadDiagnostic
-    >({
-      fetch: value.fetch,
-      retryClock: value.retryClock,
-      ...(value.retryPolicy === undefined ? {} : { retryPolicy: value.retryPolicy }),
-      resolveUrl: (operation, pathParameters, query) =>
-        buildRequestUrl(value, operation, pathParameters, query),
-      authorize: async ({ operation, signal }) => {
-        let tokenResult: Result<OneRosterV1p2AccessToken, OneRosterV1p2AuthenticationError>;
-        try {
-          tokenResult = await value.accessTokenProvider(operation.requiredScopes, signal);
-        } catch (cause: unknown) {
-          if (signal.aborted || isOneRosterRestAbortCause(cause)) {
-            return err(transportErrors.cancellation(operation.operationId));
-          }
-          return err(authenticationError(operation.operationId, "token_failed"));
-        }
-        if (tokenResult._tag === "err") {
-          if (tokenResult.error.code === "cancelled" || signal.aborted) {
-            return err(transportErrors.cancellation(operation.operationId));
-          }
-          return err(authenticationError(operation.operationId, tokenResult.error));
-        }
-        return ok({ Authorization: `Bearer ${readOneRosterV1p2BearerValue(tokenResult.value)}` });
-      },
-      parseHttpError: httpError,
-      parsePageMetadata: (headers, query, operationId) =>
-        parseOneRosterV1p2PageMetadata(headers, query, operationId),
-      withQueryOffset,
-      queryFromLink: (link, current, fallbackOffset, operationId) =>
-        parseOneRosterRestQueryFromLink({
-          link,
-          current,
-          fallbackOffset,
-          operationId,
-          withLinkLimit: (query, limit) => (limit === undefined ? query : { ...query, limit }),
-          withQueryOffset,
-          paginationError: transportErrors.pagination,
-        }),
-      skipResponseBody: () => false,
-      errors: {
-        cancellation: transportErrors.cancellation,
-        network: transportErrors.network,
-        authorization: (operationId) => authenticationError(operationId, "token_failed"),
-        contentType: transportErrors.contentType,
-        json: transportErrors.json,
-        payload: transportErrors.payload,
-        pagination: transportErrors.pagination,
-        collectionLimit: transportErrors.collectionLimit,
-      },
-    }),
+    >(settings.value),
   );
+}
+
+/** Validate this binding's dependencies and supply the shared transport policy. */
+export function createOneRosterV1p2TransportConfiguration(
+  input: unknown,
+): Result<
+  OneRosterRestMechanicsConfiguration<
+    OneRosterV1p2Operation,
+    OneRosterV1p2Query,
+    OneRosterV1p2RestError
+  >,
+  OneRosterV1p2ConfigurationError
+> {
+  const configuration = createOneRosterV1p2ClientConfiguration(input);
+  if (configuration._tag === "err") return configuration;
+  const value = configuration.value;
+  return ok({
+    fetch: value.fetch,
+    retryClock: value.retryClock,
+    ...(value.retryPolicy === undefined ? {} : { retryPolicy: value.retryPolicy }),
+    resolveUrl: (operation, pathParameters, query) =>
+      buildRequestUrl(value, operation, pathParameters, query),
+    authorize: async ({ operation, signal }) => {
+      const tokenResult = await value.accessTokenProvider(operation.requiredScopes, signal);
+      if (tokenResult._tag === "err") {
+        if (tokenResult.error.code === "cancelled" || signal.aborted) {
+          return err(transportErrors.cancellation(operation.operationId));
+        }
+        return err(authenticationError(operation.operationId, tokenResult.error));
+      }
+      return ok({ Authorization: `Bearer ${readOneRosterV1p2BearerValue(tokenResult.value)}` });
+    },
+    parseHttpError: httpError,
+    parsePageMetadata: (headers, query, operationId) =>
+      parseOneRosterV1p2PageMetadata(headers, query, operationId),
+    withQueryOffset,
+    queryFromLink: (link, current, fallbackOffset, operationId) =>
+      parseOneRosterRestQueryFromLink({
+        link,
+        current,
+        fallbackOffset,
+        operationId,
+        withLinkLimit: (query, limit) => (limit === undefined ? query : { ...query, limit }),
+        withQueryOffset,
+        paginationError: transportErrors.pagination,
+      }),
+    skipResponseBody: () => false,
+    errors: {
+      cancellation: transportErrors.cancellation,
+      network: transportErrors.network,
+      authorization: (operationId) => authenticationError(operationId, "token_failed"),
+      contentType: transportErrors.contentType,
+      json: transportErrors.json,
+      payload: transportErrors.payload,
+      pagination: transportErrors.pagination,
+      collectionLimit: transportErrors.collectionLimit,
+    },
+  });
 }
 
 function buildRequestUrl(
@@ -194,37 +199,25 @@ function withQueryOffset(
   return nextQuery;
 }
 
-async function httpError(
+function httpError(
   operationId: string,
-  response: Response,
+  status: number,
   headers: Readonly<Record<string, string>>,
-): Promise<OneRosterV1p2RestError> {
-  let statusInfo: OneRosterV1p2StatusInfo | undefined;
-  let malformed = false;
-  if (isOneRosterRestJsonContentType(response.headers.get("content-type") ?? undefined)) {
-    try {
-      const body: unknown = JSON.parse(await response.text());
-      const parsed = parseOneRosterV1p2StatusInfo(body);
-      if (parsed._tag === "ok") statusInfo = parsed.value;
-      else malformed = true;
-    } catch {
-      malformed = true;
-    }
-  } else {
-    malformed = true;
-  }
+  body: unknown,
+): OneRosterV1p2RestError {
+  const statusInfo = readHttpStatusInfo(body);
   return {
     _tag: "OneRosterV1p2HttpError",
     code: "http_failure",
     operationId,
-    status: response.status,
+    status,
     headers: {
       ...(headers["content-type"] === undefined ? {} : { contentType: headers["content-type"] }),
       ...(headers["retry-after"] === undefined ? {} : { retryAfter: headers["retry-after"] }),
       ...(headers["x-request-id"] === undefined ? {} : { requestId: headers["x-request-id"] }),
     },
     ...(statusInfo === undefined ? {} : { statusInfo }),
-    statusPayloadMalformed: malformed,
+    statusPayloadMalformed: statusInfo === undefined,
     message: "The OneRoster service returned a non-success HTTP status.",
   };
 }

@@ -86,7 +86,7 @@ for (const result of [users, classes, enrollments]) {
 }
 ```
 
-For larger datasets, use `iterateAllUsers`, `iterateAllClasses`, or `iterateAllEnrollments`. Each async iterator yields one parsed page, so the application can process data without retaining the full dataset.
+For larger datasets, use `iterateAllUsers`, `iterateAllClasses`, or `iterateAllEnrollments`. Each iterator fetches one page when you ask for it. Breaking out of the loop stops traversal. A failed request or a collection limit produces one error result and ends the iterator. The corresponding `collectAll…` methods return an error without a partial collection.
 
 ## Find a student's classes
 

@@ -1,3 +1,4 @@
+import { isPositiveBound } from "./query-schema.js";
 import { err, ok, type Result } from "../result.js";
 import type { OneRosterRestQuery } from "./transport.js";
 
@@ -220,7 +221,7 @@ function positiveBound(
   | { readonly _tag: "ok"; readonly value: number | undefined }
   | { readonly _tag: "err"; readonly path: string; readonly message: string } {
   if (input === undefined) return { _tag: "ok", value: undefined };
-  if (typeof input !== "number" || !Number.isSafeInteger(input) || input <= 0) {
+  if (!isPositiveBound(input)) {
     return { _tag: "err", path, message: "Collection bounds must be positive safe integers." };
   }
   return { _tag: "ok", value: input };

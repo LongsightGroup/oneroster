@@ -151,3 +151,6 @@ export type OneRosterCsvGradebookReferenceIndexes = {
     OneRosterResultScoreScaleRecord
   >;
 };
+
+/** Typed record collections for the gradebook profile. */
+export type GradebookPackageRecords = Omit<OneRosterCsvGradebookPackage, "rosteringPackage">;

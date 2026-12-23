@@ -1,3 +1,4 @@
+import { isNonNegativeBound } from "./query-schema.js";
 import { err, ok, type Result } from "../result.js";
 
 /** The relation links shared by OneRoster collection pages. */
@@ -40,7 +41,7 @@ export function parseOneRosterRestPageMetadata<TError>(
   if (totalHeader !== null) {
     if (!/^\d+$/.test(totalHeader)) return err(createError(operationId));
     const parsed = Number(totalHeader);
-    if (!Number.isSafeInteger(parsed) || parsed < 0) return err(createError(operationId));
+    if (!isNonNegativeBound(parsed)) return err(createError(operationId));
     totalCount = parsed;
   }
   const links = parseOneRosterRestPageLinks(headers.get("Link"), createError, operationId);

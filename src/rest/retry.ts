@@ -37,7 +37,6 @@ export interface OneRosterRestRetryScheduleInput {
   readonly startedAtMilliseconds: number;
   readonly retryAfterMilliseconds: number | undefined;
   readonly clock: OneRosterRestRetryClock;
-  readonly signal: AbortSignal;
 }
 
 /** Web Platform system clock used when callers do not inject one. */
@@ -107,16 +106,16 @@ export function parseOneRosterRestRetryAfter(
   return Math.max(0, date - nowMilliseconds);
 }
 
-/** Decide whether a safe read can retry and wait for its cancellation-aware backoff. */
-export async function scheduleOneRosterRestRetry(
+/** Return a bounded delay for a safe read, or undefined to keep the last failure. */
+export function oneRosterRestRetryDelay(
   input: OneRosterRestRetryScheduleInput,
-): Promise<"retry" | "stop" | "cancelled"> {
+): number | undefined {
   if (
     input.policy === undefined ||
     input.method !== "GET" ||
     input.attempt >= input.policy.maxAttempts
   ) {
-    return "stop";
+    return undefined;
   }
 
   let delayMilliseconds: number;
@@ -128,39 +127,16 @@ export async function scheduleOneRosterRestRetry(
         : { retryAfterMilliseconds: input.retryAfterMilliseconds }),
     });
   } catch {
-    return "stop";
+    return undefined;
   }
-  if (!Number.isFinite(delayMilliseconds) || delayMilliseconds < 0) return "stop";
+  if (!Number.isFinite(delayMilliseconds) || delayMilliseconds < 0) return undefined;
   if (
     input.clock.nowMilliseconds() - input.startedAtMilliseconds + delayMilliseconds >
     input.policy.maxElapsedMilliseconds
   ) {
-    return "stop";
+    return undefined;
   }
-  return (await waitForOneRosterRestRetry(delayMilliseconds, { signal: input.signal }))
-    ? "retry"
-    : "cancelled";
-}
-
-async function waitForOneRosterRestRetry(
-  delayMilliseconds: number,
-  options: { readonly signal: AbortSignal },
-): Promise<boolean> {
-  if (options.signal.aborted) return false;
-  return await new Promise<boolean>((resolve) => {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    let settled = false;
-    const finish = (value: boolean): void => {
-      if (settled) return;
-      settled = true;
-      if (timeout !== undefined) clearTimeout(timeout);
-      options.signal.removeEventListener("abort", cancel);
-      resolve(value);
-    };
-    const cancel = (): void => finish(false);
-    timeout = setTimeout(() => finish(true), delayMilliseconds);
-    options.signal.addEventListener("abort", cancel, { once: true });
-  });
+  return delayMilliseconds;
 }
 
 function positiveSafeInteger(value: unknown): value is number {

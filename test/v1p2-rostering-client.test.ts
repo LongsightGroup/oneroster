@@ -54,6 +54,84 @@ function invoke(
 }
 
 describe("OneRoster 1.2 Rostering client", () => {
+  it("isolates authorization, service roots and retry policies across clients", async () => {
+    const token = createOneRosterV1p2AccessToken("test-token");
+    if (token._tag === "err") throw new Error("Expected test token.");
+    const firstFetch = new OneRosterV1p2FetchHarness([
+      new Response(null, { status: 503 }),
+      responseFor("getUser"),
+      responseFor("getAllUsers", true),
+    ]);
+    const secondFetch = new OneRosterV1p2FetchHarness([new Response(null, { status: 503 })]);
+    const authorized: string[] = [];
+    const first = createOneRosterV1p2RosteringClient({
+      serviceBaseUrls: { rostering: "https://first.example/ims/oneroster/rostering/v1p2" },
+      accessTokenProvider: async () => {
+        authorized.push("first");
+        return ok(token.value);
+      },
+      fetch: firstFetch.fetch,
+      retryPolicy: { maxAttempts: 2, maxElapsedMilliseconds: 5000, backoffMilliseconds: () => 0 },
+    });
+    const second = createOneRosterV1p2RosteringClient({
+      serviceBaseUrls: { rostering: "https://second.example/ims/oneroster/rostering/v1p2" },
+      accessTokenProvider: async () => {
+        authorized.push("second");
+        return ok(token.value);
+      },
+      fetch: secondFetch.fetch,
+    });
+    if (first._tag === "err" || second._tag === "err")
+      throw new Error("Expected configured clients.");
+    expect(authorized).toEqual([]);
+    expect(await first.value.getUser("user-example")).toMatchObject({ _tag: "ok" });
+    expect(await second.value.getUser("user-example")).toMatchObject({
+      _tag: "err",
+      error: { status: 503 },
+    });
+    expect(await first.value.collectAllUsers({ maxPages: 1, maxItems: 1 })).toEqual(ok([]));
+    expect(authorized).toEqual(["first", "first", "second", "first"]);
+    expect(firstFetch.calls.map((call) => new URL(call.url).hostname)).toEqual([
+      "first.example",
+      "first.example",
+      "first.example",
+    ]);
+    expect(secondFetch.calls.map((call) => new URL(call.url).hostname)).toEqual(["second.example"]);
+  });
+
+  it("cancels a lazy page during retry backoff without another fetch", async () => {
+    const token = createOneRosterV1p2AccessToken("test-token");
+    if (token._tag === "err") throw new Error("Expected test token.");
+    const backoff = Promise.withResolvers<void>();
+    const harness = new OneRosterV1p2FetchHarness([new Response(null, { status: 503 })]);
+    const client = createOneRosterV1p2RosteringClient({
+      serviceBaseUrls: { rostering: "https://sis.example/ims/oneroster/rostering/v1p2" },
+      accessTokenProvider: async () => ok(token.value),
+      fetch: harness.fetch,
+      retryPolicy: {
+        maxAttempts: 2,
+        maxElapsedMilliseconds: 20000,
+        backoffMilliseconds: () => {
+          backoff.resolve();
+          return 10000;
+        },
+      },
+    });
+    if (client._tag === "err") throw new Error("Expected a configured client.");
+    const controller = new AbortController();
+    const pages = client.value.iterateAllUsers({ maxPages: 2, signal: controller.signal });
+    expect(harness.calls).toHaveLength(0);
+    const pending = pages.next();
+    await backoff.promise;
+    controller.abort();
+    expect((await pending).value).toMatchObject({
+      _tag: "err",
+      error: { _tag: "OneRosterV1p2CancellationError" },
+    });
+    expect((await pages.next()).done).toBe(true);
+    expect(harness.calls).toHaveLength(1);
+  });
+
   it("has exactly one registry-driven method for every official Rostering GET operation", () => {
     const official = oneRosterV1p2Operations
       .filter((operation) => operation.service === "rostering")

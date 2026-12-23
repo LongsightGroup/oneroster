@@ -1,3 +1,4 @@
+import { isNonNegativeBound } from "../../rest/query-schema.js";
 import { err, ok, type Result } from "../../result.js";
 import type { OneRosterV1p2Operation } from "../rest/operation.js";
 import { oneRosterV1p2GeneratedResponseEnvelopeSerializers } from "../rest/payload.generated.js";
@@ -18,12 +19,9 @@ export interface OneRosterV1p2ProviderWireResponse {
 export function createOneRosterV1p2ProviderPage<TValue>(
   input: OneRosterV1p2ProviderPage<TValue>,
 ): Result<OneRosterV1p2ProviderPage<TValue>, OneRosterV1p2ProviderFailure> {
-  if (!Number.isSafeInteger(input.limit) || input.limit < 0) return err(internalFailure());
-  if (!Number.isSafeInteger(input.offset) || input.offset < 0) return err(internalFailure());
-  if (
-    input.totalCount !== undefined &&
-    (!Number.isSafeInteger(input.totalCount) || input.totalCount < 0)
-  )
+  if (!isNonNegativeBound(input.limit)) return err(internalFailure());
+  if (!isNonNegativeBound(input.offset)) return err(internalFailure());
+  if (input.totalCount !== undefined && !isNonNegativeBound(input.totalCount))
     return err(internalFailure());
   if (input.links !== undefined) {
     for (const link of Object.values(input.links)) {

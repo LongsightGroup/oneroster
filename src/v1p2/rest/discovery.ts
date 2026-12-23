@@ -1,3 +1,8 @@
+import { readRestJson } from "../../rest/json.js";
+import * as Effect from "effect/Effect";
+import { isObject } from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import { fromRestResult, isOneRosterRestAbortCause, runRestEffect } from "../../rest/effect.js";
 import { err, ok, type Result } from "../../result.js";
 import type { OneRosterV1p2Fetch } from "./client-configuration.js";
 import {
@@ -125,43 +130,29 @@ export async function readOneRosterV1p2Discovery(
   if (!isHttpsUrl(options.discoveryUrl) || typeof options.fetch !== "function") {
     return err(discoveryError("invalid_url"));
   }
-  const signal = options.signal;
-  if (signal?.aborted) return err(discoveryError("cancelled"));
-
-  let response: Response;
-  try {
-    response = await options.fetch(
-      options.discoveryUrl,
-      signal === undefined ? undefined : { signal },
+  const signal = options.signal ?? new AbortController().signal;
+  const read = Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        options.fetch(options.discoveryUrl, options.signal === undefined ? undefined : { signal }),
+      catch: discoveryNetworkError,
+    });
+    if (!response.ok) {
+      return yield* Effect.fail({ ...discoveryError("http_failure"), status: response.status });
+    }
+    const document = yield* readRestJson(response).pipe(
+      Effect.mapError((reason) => {
+        if (reason === "syntax") return discoveryError("malformed_json");
+        return discoveryError(reason === "abort" ? "cancelled" : "network_failure");
+      }),
     );
-  } catch (cause: unknown) {
-    if (signal?.aborted || isAbortCause(cause)) return err(discoveryError("cancelled"));
-    return err(discoveryError("network_failure"));
-  }
-  if (!response.ok) {
-    return {
-      _tag: "err",
-      error: {
-        ...discoveryError("http_failure"),
-        status: response.status,
-      },
-    };
-  }
+    return yield* fromRestResult(parseDiscoveryDocument(document, options.service));
+  });
+  return runRestEffect(read, signal, () => discoveryError("cancelled"));
+}
 
-  let text: string;
-  try {
-    text = await response.text();
-  } catch (cause: unknown) {
-    if (signal?.aborted || isAbortCause(cause)) return err(discoveryError("cancelled"));
-    return err(discoveryError("network_failure"));
-  }
-  let document: unknown;
-  try {
-    document = JSON.parse(text);
-  } catch {
-    return err(discoveryError("malformed_json"));
-  }
-  return parseDiscoveryDocument(document, options.service);
+function discoveryNetworkError(cause: unknown): OneRosterV1p2DiscoveryError {
+  return discoveryError(isOneRosterRestAbortCause(cause) ? "cancelled" : "network_failure");
 }
 
 /** Report capability gaps without mutating transport configuration. */
@@ -195,34 +186,58 @@ export function checkOneRosterV1p2DiscoveryCapabilities(
   };
 }
 
+// Validate sections separately to preserve the public error for each failure.
+const isDiscoveryDocument = Schema.is(
+  Schema.Struct({
+    openapi: Schema.String.check(Schema.isStartingWith("3.")),
+    info: Schema.Struct({ title: Schema.NonEmptyString, version: Schema.NonEmptyString }),
+    servers: Schema.optionalKey(Schema.Unknown),
+    components: Schema.optionalKey(Schema.Unknown),
+    paths: Schema.optionalKey(Schema.Unknown),
+    security: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
+const isServerList = Schema.is(
+  Schema.NonEmptyArray(
+    Schema.Struct({
+      url: Schema.String,
+      variables: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
+);
+
+const isOAuthScheme = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("oauth2"),
+    flows: Schema.Struct({
+      clientCredentials: Schema.Struct({
+        tokenUrl: Schema.String,
+        scopes: Schema.Record(Schema.String, Schema.String),
+      }),
+    }),
+  }),
+);
+
+const isOperation = Schema.is(
+  Schema.Struct({
+    operationId: Schema.NonEmptyString,
+    responses: Schema.optionalKey(Schema.Unknown),
+    security: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+
 function parseDiscoveryDocument(
   input: unknown,
   service: OneRosterV1p2Service,
 ): Result<OneRosterV1p2DiscoveryCapabilities, OneRosterV1p2DiscoveryError> {
-  const document = asRecord(input);
-  if (
-    document === undefined ||
-    typeof document["openapi"] !== "string" ||
-    !document["openapi"].startsWith("3.")
-  ) {
-    return err(discoveryError("invalid_document"));
-  }
-  const info = asRecord(document["info"]);
-  const title = info?.["title"];
-  const version = info?.["version"];
-  if (
-    typeof title !== "string" ||
-    title.length === 0 ||
-    typeof version !== "string" ||
-    version.length === 0
-  ) {
-    return err(discoveryError("invalid_document"));
-  }
-  const servers = parseServers(document["servers"], service);
+  if (!isDiscoveryDocument(input)) return err(discoveryError("invalid_document"));
+  const { title, version } = input.info;
+  const servers = parseServers(input.servers, service);
   if (servers === undefined) return err(discoveryError("wrong_service"));
-  const oauth = parseOAuth(document);
+  const oauth = parseOAuth(input.components);
   if (oauth === undefined) return err(discoveryError("missing_oauth"));
-  const operations = parseOperations(document["paths"], document["security"], oauth.schemeNames);
+  const operations = parseOperations(input.paths, input.security, oauth.schemeName);
   if (operations === undefined) return err(discoveryError("invalid_document"));
   return ok({
     _tag: "OneRosterV1p2DiscoveryCapabilities",
@@ -240,61 +255,30 @@ function parseServers(
   input: unknown,
   service: OneRosterV1p2Service,
 ): ReadonlyArray<string> | undefined {
-  if (!Array.isArray(input) || input.length === 0) return undefined;
+  if (!isServerList(input)) return undefined;
   const expectedRoot = oneRosterV1p2BasePaths[service];
-  const result: Array<string> = [];
-  for (const serverValue of input) {
-    const server = asRecord(serverValue);
-    if (server === undefined || typeof server["url"] !== "string" || !isServerUrl(server["url"])) {
-      return undefined;
-    }
-    if (!serverContainsRoot(server, expectedRoot)) return undefined;
-    result.push(server["url"]);
+  for (const server of input) {
+    if (!isServerUrl(server.url) || !serverContainsRoot(server, expectedRoot)) return undefined;
   }
-  return result;
+  return input.map((server) => server.url);
 }
 
-function parseOAuth(document: Readonly<Record<string, unknown>>):
-  | {
-      readonly tokenEndpoint: string;
-      readonly scopes: ReadonlyArray<string>;
-      readonly schemeNames: ReadonlySet<string>;
+function parseOAuth(components: unknown) {
+  if (!isObject(components) || !isObject(components["securitySchemes"])) return undefined;
+  for (const [schemeName, scheme] of Object.entries(components["securitySchemes"])) {
+    if (!isOAuthScheme(scheme)) continue;
+    const { tokenUrl, scopes } = scheme.flows.clientCredentials;
+    if (isHttpsUrl(tokenUrl)) {
+      return { tokenEndpoint: tokenUrl, scopes: Object.keys(scopes).toSorted(), schemeName };
     }
-  | undefined {
-  const components = asRecord(document["components"]);
-  const securitySchemes = asRecord(components?.["securitySchemes"]);
-  if (securitySchemes === undefined) return undefined;
-  const schemeNames = new Set<string>();
-  let tokenEndpoint: string | undefined;
-  let scopes: ReadonlyArray<string> | undefined;
-  for (const [name, value] of Object.entries(securitySchemes)) {
-    const scheme = asRecord(value);
-    const flows = asRecord(scheme?.["flows"]);
-    const clientCredentials = asRecord(flows?.["clientCredentials"]);
-    const rawScopes = asRecord(clientCredentials?.["scopes"]);
-    if (
-      scheme?.["type"] !== "oauth2" ||
-      typeof clientCredentials?.["tokenUrl"] !== "string" ||
-      !isHttpsUrl(clientCredentials["tokenUrl"]) ||
-      rawScopes === undefined ||
-      !Object.values(rawScopes).every((scope) => typeof scope === "string")
-    ) {
-      continue;
-    }
-    schemeNames.add(name);
-    tokenEndpoint = clientCredentials["tokenUrl"];
-    scopes = Object.keys(rawScopes).toSorted();
-    break;
   }
-  if (tokenEndpoint === undefined || scopes === undefined || schemeNames.size === 0)
-    return undefined;
-  return { tokenEndpoint, scopes, schemeNames };
+  return undefined;
 }
 
 function parseOperations(
   input: unknown,
   globalSecurity: unknown,
-  oauthSchemeNames: ReadonlySet<string>,
+  oauthSchemeName: string,
 ): ReadonlyArray<OneRosterV1p2DiscoveryOperation> | undefined {
   const paths = asRecord(input);
   if (paths === undefined) return undefined;
@@ -314,23 +298,17 @@ function parseOperations(
         continue;
       const method = discoveryMethod(methodName);
       if (method === undefined) return undefined;
-      const operation = asRecord(operationValue);
-      if (
-        operation === undefined ||
-        typeof operation["operationId"] !== "string" ||
-        operation["operationId"].length === 0
-      ) {
-        return undefined;
-      }
-      const known = findOneRosterV1p2Operation(operation["operationId"]);
+      if (!isOperation(operationValue)) return undefined;
+      const { operationId, responses, security } = operationValue;
+      const known = findOneRosterV1p2Operation(operationId);
       if (known !== undefined && (known.method !== method || known.path !== path)) return undefined;
       result.push({
-        operationId: operation["operationId"],
+        operationId,
         method,
         path,
         ...(known === undefined ? {} : { knownOperationId: known.operationId }),
-        responseContentTypes: parseResponseContentTypes(operation["responses"]),
-        scopes: parseOperationScopes(operation["security"] ?? globalSecurity, oauthSchemeNames),
+        responseContentTypes: parseResponseContentTypes(responses),
+        scopes: parseOperationScopes(security ?? globalSecurity, oauthSchemeName),
       });
     }
   }
@@ -350,20 +328,15 @@ function parseResponseContentTypes(input: unknown): ReadonlyArray<string> {
   return [...contentTypes].toSorted();
 }
 
-function parseOperationScopes(
-  input: unknown,
-  oauthSchemeNames: ReadonlySet<string>,
-): ReadonlyArray<string> {
+function parseOperationScopes(input: unknown, oauthSchemeName: string): ReadonlyArray<string> {
   if (!Array.isArray(input)) return [];
   const scopes = new Set<string>();
   for (const requirementValue of input) {
     const requirement = asRecord(requirementValue);
     if (requirement === undefined) continue;
-    for (const schemeName of oauthSchemeNames) {
-      const values = requirement[schemeName];
-      if (!Array.isArray(values)) continue;
-      for (const scope of values) if (typeof scope === "string") scopes.add(scope);
-    }
+    const values = requirement[oauthSchemeName];
+    if (!Array.isArray(values)) continue;
+    for (const scope of values) if (typeof scope === "string") scopes.add(scope);
   }
   return [...scopes].toSorted();
 }
@@ -407,13 +380,11 @@ function isServerUrl(value: string): boolean {
 }
 
 function serverContainsRoot(
-  server: Readonly<Record<string, unknown>>,
+  server: { readonly url: string; readonly variables?: unknown },
   expectedRoot: string,
 ): boolean {
-  const url = server["url"];
-  if (typeof url !== "string") return false;
-  if (url.includes(expectedRoot)) return true;
-  const variables = asRecord(server["variables"]);
+  if (server.url.includes(expectedRoot)) return true;
+  const variables = asRecord(server.variables);
   if (variables === undefined) return false;
   return Object.values(variables).some((value) => {
     const variable = asRecord(value);
@@ -449,9 +420,7 @@ function discoveryMethod(value: string): OneRosterV1p2DiscoveryOperationMethod |
 }
 
 function asRecord(input: unknown): Readonly<Record<string, unknown>> | undefined {
-  if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the guard establishes a non-array object boundary for unknown JSON.
-  return input as Readonly<Record<string, unknown>>;
+  return isObject(input) ? input : undefined;
 }
 
 function uniqueSorted(values: ReadonlyArray<string>): Array<string> {
@@ -474,10 +443,4 @@ function discoveryError(code: OneRosterV1p2DiscoveryError["code"]): OneRosterV1p
     missing_oauth: "The OneRoster discovery document does not declare OAuth 2 client credentials.",
   };
   return { _tag: "OneRosterV1p2DiscoveryError", code, message: messages[code] };
-}
-
-function isAbortCause(cause: unknown): boolean {
-  return (
-    typeof cause === "object" && cause !== null && "name" in cause && cause.name === "AbortError"
-  );
 }

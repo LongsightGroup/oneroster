@@ -234,3 +234,6 @@ export type OneRosterCsvRosteringReferenceIndexes = {
   readonly demographicsBySourcedId: ReadonlyMap<OneRosterGuid, OneRosterDemographicsRecord>;
   readonly userProfilesBySourcedId: ReadonlyMap<OneRosterGuid, OneRosterUserProfileRecord>;
 };
+
+/** Typed record collections for the rostering profile. */
+export type RosteringPackageRecords = Omit<OneRosterCsvRosteringPackage, "rawPackage" | "manifest">;

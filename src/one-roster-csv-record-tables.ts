@@ -1,3 +1,7 @@
+import { ok, err, type Result } from "./result.js";
+import type { EncodedRow, RecordCodec } from "./one-roster-csv-record-row.js";
+import { orderedCells } from "./one-roster-csv-record-cell-write.js";
+import * as Effect from "effect/Effect";
 import {
   packageDiagnostic,
   type OneRosterCsvPackageDiagnostic,
@@ -12,7 +16,11 @@ import type { OneRosterGuid } from "./one-roster-csv-primitive.js";
 import type { OneRosterCsvRecordRowContext } from "./one-roster-csv-record-context.js";
 import { validateOneRosterCsvRecordHeader } from "./one-roster-csv-record-header.js";
 import type { OneRosterCsvRecordBase } from "./one-roster-csv-record-types.js";
-import type { OneRosterCsvTable } from "./one-roster-csv-table.js";
+import type {
+  CsvTableHeader,
+  OneRosterCsvTableRow,
+  OneRosterCsvTable,
+} from "./one-roster-csv-table.js";
 import {
   packageWriteDiagnostic,
   type OneRosterCsvPackageWriteDiagnostic,
@@ -26,19 +34,15 @@ export type OneRosterCsvRecordSet<TPackage, TIndexes, TRecord extends OneRosterC
   readonly getIndex: (indexes: TIndexes) => ReadonlyMap<OneRosterGuid, TRecord>;
 };
 
-/** Serializer for one typed OneRoster CSV record. */
-export type OneRosterCsvRecordSerializer<TRecord extends OneRosterCsvRecordBase> = (
-  record: TRecord,
-) => readonly string[];
-
-/** Adapt a typed serializer for profile table registry storage. */
-export function defineOneRosterCsvRecordSerializer<TRecord extends OneRosterCsvRecordBase>(
-  serialize: OneRosterCsvRecordSerializer<TRecord>,
-): OneRosterCsvRecordSerializer<OneRosterCsvRecordBase> {
-  return (record) => {
-    // SAFETY: registry write paths only call this with records from the matching `getRecords`.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    return serialize(record as TRecord);
+/** Register both directions together so the table cannot mix codecs. */
+export function tableCodec<TRecord extends OneRosterCsvRecordBase>(codec: RecordCodec<TRecord>) {
+  return {
+    parse: codec.parse,
+    encode: (record: OneRosterCsvRecordBase) => {
+      // SAFETY: registry write paths only call this with records from the matching `getRecords`.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      return codec.encode(record as TRecord);
+    },
   };
 }
 
@@ -50,7 +54,7 @@ export type OneRosterCsvRecordTableDefinition<
 > = OneRosterCsvRecordSet<TPackage, TIndexes, TRecord> & {
   readonly headers: readonly string[];
   readonly parse: (context: OneRosterCsvRecordRowContext) => TRecord | undefined;
-  readonly serialize: OneRosterCsvRecordSerializer<OneRosterCsvRecordBase>;
+  readonly encode: RecordCodec<OneRosterCsvRecordBase>["encode"];
 };
 
 type ParsedPackageRecords<
@@ -70,6 +74,19 @@ type ParsedPackageRecords<
     : never;
 };
 
+/** Retain the first record for each ID so later checks can run even after duplicates. */
+export type ReferenceIndexBuild<TIndexes> = Effect.Effect<{
+  readonly indexes: TIndexes;
+  readonly diagnostics: readonly OneRosterCsvPackageDiagnostic[];
+}>;
+
+/** Header and row encoders for a table whose metadata and mode have been checked. */
+export type CsvTablePlan = Omit<OneRosterCsvWritableDataTable, "rows"> & {
+  readonly rows: () => IterableIterator<
+    Result<readonly string[], OneRosterCsvPackageWriteDiagnostic>
+  >;
+};
+
 /** Registry of typed profile tables with shared parse and index builders. */
 export type OneRosterCsvProfileTableRegistry<
   TPackage,
@@ -80,14 +97,39 @@ export type OneRosterCsvProfileTableRegistry<
   >,
 > = {
   readonly tables: TTables;
+  openTables(this: void): {
+    readonly names: readonly OneRosterCsvDataFileName[];
+    readonly begin: (
+      table: CsvTableHeader,
+      keepRows: boolean,
+      keepIndex: boolean,
+      errors: OneRosterCsvPackageDiagnostic[],
+    ) =>
+      | ((
+          row: OneRosterCsvTableRow,
+          errors: OneRosterCsvPackageDiagnostic[],
+          duplicates: OneRosterCsvPackageDiagnostic[],
+        ) => boolean)
+      | undefined;
+    readonly ids: (
+      name: OneRosterCsvDataFileName,
+    ) => Pick<ReadonlySet<OneRosterGuid>, "has"> | undefined;
+    readonly release: (name: OneRosterCsvDataFileName) => void;
+    readonly records: (
+      current?: OneRosterCsvDataFileName,
+    ) => ParsedPackageRecords<TPackage, TIndexes, TTables>;
+    readonly indexes: () => TIndexes;
+  };
   parsePackageRecords(
     packageValue: OneRosterCsvPackage,
     diagnostics: OneRosterCsvPackageDiagnostic[],
   ): ParsedPackageRecords<TPackage, TIndexes, TTables>;
-  buildReferenceIndexes(
+  buildReferenceIndexes(this: void, packageValue: TPackage): ReferenceIndexBuild<TIndexes>;
+  planPackageTables(
+    this: void,
     packageValue: TPackage,
-    diagnostics: OneRosterCsvPackageDiagnostic[],
-  ): TIndexes;
+    diagnostics: OneRosterCsvPackageWriteDiagnostic[],
+  ): readonly CsvTablePlan[];
   writePackageTables(
     packageValue: TPackage,
     diagnostics: OneRosterCsvPackageWriteDiagnostic[],
@@ -132,38 +174,103 @@ export function defineProfileTables<
     OneRosterCsvRecordTableDefinition<TPackage, TIndexes, OneRosterCsvRecordBase>
   >,
 >(tables: TTables): OneRosterCsvProfileTableRegistry<TPackage, TIndexes, TTables> {
+  const definitions = Object.entries(tables);
+  type Rows = readonly OneRosterCsvRecordBase[];
+  type Index = ReadonlyMap<OneRosterGuid, OneRosterCsvRecordBase>;
+  function recordsFor(
+    select: (
+      definition: OneRosterCsvRecordTableDefinition<TPackage, TIndexes, OneRosterCsvRecordBase>,
+    ) => Rows,
+  ) {
+    const entries = definitions.map(([key, table]) => [key, select(table)]);
+    // SAFETY: Each key and decoder come from the same typed table registry.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    return Object.fromEntries(entries) as ParsedPackageRecords<TPackage, TIndexes, TTables>;
+  }
+  function indexesFrom(entries: readonly (readonly [string, Index])[]) {
+    // SAFETY: Each registry key names its matching sourcedId index.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    return Object.fromEntries(entries) as TIndexes;
+  }
   return {
     tables,
-    parsePackageRecords(packageValue, diagnostics) {
-      const entries = (Object.keys(tables) as (keyof TTables & string)[]).map((key) => {
-        // SAFETY: `key` is always a registered table entry from the same `tables` object.
-        const tableDefinition = tables[key]!;
-        return [
-          key,
-          parseOneRosterCsvRecordTable(packageValue, tableDefinition, diagnostics),
-        ] as const;
-      });
-
-      // SAFETY: entries are built from the same `tables` registry that defines the return shape.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return Object.fromEntries(entries) as ParsedPackageRecords<TPackage, TIndexes, TTables>;
+    openTables() {
+      const byFile = new Map(definitions.map(([, table]) => [table.fileName, table]));
+      const loaded = new Map<
+        OneRosterCsvDataFileName,
+        { rows: Rows; current: Rows; index: Index; ids: Pick<ReadonlySet<OneRosterGuid>, "has"> }
+      >();
+      const empty: Index = new Map();
+      return {
+        names: [...byFile.keys()],
+        begin(table, keepRows, keepIndex, errors) {
+          const name = table.fileName;
+          const definition = byFile.get(name);
+          if (!definition) return undefined;
+          const metadataHeaders = validateOneRosterCsvRecordHeader(
+            table,
+            definition.headers,
+            errors,
+          );
+          if (!metadataHeaders) return undefined;
+          const rows: OneRosterCsvRecordBase[] = [];
+          const current: OneRosterCsvRecordBase[] = [];
+          const index = new Map<OneRosterGuid, OneRosterCsvRecordBase>();
+          const ids = keepIndex ? undefined : new Set<OneRosterGuid>();
+          loaded.set(name, { rows, current, index, ids: ids ?? index });
+          return (row, diagnostics, duplicates) => {
+            const record = definition.parse({ table, row, metadataHeaders, diagnostics });
+            if (!record) return false;
+            current[0] = record;
+            if (keepRows) rows.push(record);
+            if (ids) {
+              if (ids.has(record.sourcedId)) duplicates.push(duplicateDiagnostic(name, record));
+              else ids.add(record.sourcedId);
+            } else addRecord(index, name, record, duplicates);
+            return true;
+          };
+        },
+        ids: (name) => loaded.get(name)?.ids,
+        release: (name) => loaded.delete(name),
+        records: (current) =>
+          recordsFor((table) => {
+            const entry = loaded.get(table.fileName);
+            return (table.fileName === current ? entry?.current : entry?.rows) ?? [];
+          }),
+        indexes: () =>
+          indexesFrom(
+            definitions.map(([key, table]) => [
+              `${key}BySourcedId`,
+              loaded.get(table.fileName)?.index ?? empty,
+            ]),
+          ),
+      };
     },
-    buildReferenceIndexes(packageValue, diagnostics) {
-      const entries = (Object.keys(tables) as (keyof TTables & string)[]).map((key) => {
-        // SAFETY: `key` is always a registered table entry from the same `tables` object.
-        const tableDefinition = tables[key]!;
-        // SAFETY: `${key}BySourcedId` is the canonical index property for each registered table key.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        const indexKey = `${key}BySourcedId` as keyof TIndexes;
-        return [
-          indexKey,
-          buildOneRosterCsvRecordSetIndex(tableDefinition, packageValue, diagnostics),
-        ] as const;
+    parsePackageRecords(packageValue, diagnostics) {
+      return recordsFor((table) =>
+        parseOneRosterCsvRecordTable(findTable(packageValue, table.fileName), table, diagnostics),
+      );
+    },
+    buildReferenceIndexes(packageValue) {
+      return Effect.gen(function* () {
+        const diagnostics: OneRosterCsvPackageDiagnostic[] = [];
+        const entries = yield* Effect.forEach(definitions, ([key, table]) =>
+          Effect.sync(
+            () =>
+              [
+                `${key}BySourcedId`,
+                indexRecords(table.fileName, table.getRecords(packageValue), diagnostics),
+              ] as const,
+          ),
+        );
+        return { indexes: indexesFrom(entries), diagnostics };
       });
-
-      // SAFETY: entries follow the `${recordKey}BySourcedId` convention enforced by callers.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return Object.fromEntries(entries) as TIndexes;
+    },
+    planPackageTables(packageValue, diagnostics) {
+      return Object.values(tables).flatMap((definition) => {
+        const plan = planRecordTable(definition, packageValue, diagnostics);
+        return plan ? [plan] : [];
+      });
     },
     writePackageTables(packageValue, diagnostics) {
       const writableTables: OneRosterCsvWritableDataTable[] = [];
@@ -188,17 +295,11 @@ export function defineProfileTables<
 }
 
 /** Parse a typed record table from a normalized OneRoster CSV package. */
-export function parseOneRosterCsvRecordTable<
-  TPackage,
-  TIndexes,
-  TRecord extends OneRosterCsvRecordBase,
->(
-  packageValue: OneRosterCsvPackage,
+function parseOneRosterCsvRecordTable<TPackage, TIndexes, TRecord extends OneRosterCsvRecordBase>(
+  table: OneRosterCsvTable | undefined,
   tableDefinition: OneRosterCsvRecordTableDefinition<TPackage, TIndexes, TRecord>,
   diagnostics: OneRosterCsvPackageDiagnostic[],
 ): ReadonlyArray<TRecord> {
-  const table = findTable(packageValue, tableDefinition.fileName);
-
   if (table === undefined) {
     return [];
   }
@@ -233,37 +334,37 @@ export function parseOneRosterCsvRecordTable<
 }
 
 /** Build a sourcedId index for one typed record set and report duplicate IDs. */
-export function buildOneRosterCsvRecordSetIndex<
-  TPackage,
-  TIndexes,
-  TRecord extends OneRosterCsvRecordBase,
->(
-  recordSet: OneRosterCsvRecordSet<TPackage, TIndexes, TRecord>,
-  packageValue: TPackage,
+function indexRecords<TRecord extends OneRosterCsvRecordBase>(
+  fileName: OneRosterCsvDataFileName,
+  records: readonly TRecord[],
   diagnostics: OneRosterCsvPackageDiagnostic[],
 ): ReadonlyMap<OneRosterGuid, TRecord> {
   const index = new Map<OneRosterGuid, TRecord>();
 
-  for (const record of recordSet.getRecords(packageValue)) {
-    if (index.has(record.sourcedId)) {
-      diagnostics.push(
-        packageDiagnostic({
-          code: "reference.duplicate_sourced_id",
-          message: "OneRoster sourcedId values must be unique within a CSV file.",
-          fileName: recordSet.fileName,
-          rowNumber: record.rowNumber,
-          field: "sourcedId",
-          expected: "unique sourcedId",
-          actual: "duplicate",
-        }),
-      );
-      continue;
-    }
-
-    index.set(record.sourcedId, record);
-  }
-
+  for (const record of records) addRecord(index, fileName, record, diagnostics);
   return index;
+}
+
+function addRecord<T extends OneRosterCsvRecordBase>(
+  index: Map<OneRosterGuid, T>,
+  fileName: OneRosterCsvDataFileName,
+  record: T,
+  diagnostics: OneRosterCsvPackageDiagnostic[],
+) {
+  if (index.has(record.sourcedId)) diagnostics.push(duplicateDiagnostic(fileName, record));
+  else index.set(record.sourcedId, record);
+}
+
+function duplicateDiagnostic(fileName: OneRosterCsvDataFileName, record: OneRosterCsvRecordBase) {
+  return packageDiagnostic({
+    code: "reference.duplicate_sourced_id",
+    message: "OneRoster sourcedId values must be unique within a CSV file.",
+    fileName,
+    rowNumber: record.rowNumber,
+    field: "sourcedId",
+    expected: "unique sourcedId",
+    actual: "duplicate",
+  });
 }
 
 function findTable(
@@ -289,6 +390,21 @@ export function writeOneRosterCsvRecordTable<
   packageValue: TPackage,
   diagnostics: OneRosterCsvPackageWriteDiagnostic[],
 ): OneRosterCsvWritableDataTable | undefined {
+  const plan = planRecordTable(tableDefinition, packageValue, diagnostics);
+  if (!plan) return undefined;
+  const rows: Array<readonly string[]> = [];
+  for (const row of plan.rows()) {
+    if (row._tag === "err") diagnostics.push(row.error);
+    else rows.push(row.value);
+  }
+  return { fileName: plan.fileName, manifestMode: plan.manifestMode, rows };
+}
+
+function planRecordTable<TPackage, TIndexes, TRecord extends OneRosterCsvRecordBase>(
+  tableDefinition: OneRosterCsvRecordTableDefinition<TPackage, TIndexes, TRecord>,
+  packageValue: TPackage,
+  diagnostics: OneRosterCsvPackageWriteDiagnostic[],
+): CsvTablePlan | undefined {
   const records = tableDefinition.getRecords(packageValue);
 
   if (records.length === 0) {
@@ -318,20 +434,46 @@ export function writeOneRosterCsvRecordTable<
     return undefined;
   }
 
-  const rows: Array<readonly string[]> = [[...tableDefinition.headers, ...metadataHeaders]];
-
-  for (const record of records) {
-    rows.push([
-      ...tableDefinition.serialize(record),
-      ...metadataHeaders.map((header) => record.metadata[header] ?? ""),
-    ]);
-  }
-
   return {
     fileName: tableDefinition.fileName,
     manifestMode,
-    rows,
+    *rows() {
+      yield ok([...tableDefinition.headers, ...metadataHeaders]);
+      for (const record of records) {
+        yield encodedRecordRow(
+          tableDefinition.fileName,
+          tableDefinition.headers,
+          metadataHeaders,
+          record,
+          tableDefinition.encode(record),
+        );
+      }
+    },
   };
+}
+
+/** Project a checked record to the declared columns with its source location on failure. */
+export function encodedRecordRow(
+  fileName: OneRosterCsvDataFileName,
+  headers: readonly string[],
+  metadataHeaders: readonly string[],
+  record: OneRosterCsvRecordBase,
+  columns: EncodedRow,
+): Result<readonly string[], OneRosterCsvPackageWriteDiagnostic> {
+  if (columns._tag === "err")
+    return err(
+      packageWriteDiagnostic({
+        code: "write.invalid_record",
+        field: columns.error,
+        message: "OneRoster CSV record does not match its table schema.",
+        fileName,
+        rowNumber: record.rowNumber,
+      }),
+    );
+  return ok([
+    ...orderedCells(headers, columns.value),
+    ...metadataHeaders.map((header) => record.metadata[header] ?? ""),
+  ]);
 }
 
 function tableRecordMode(

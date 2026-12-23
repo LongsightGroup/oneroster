@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { err, ok, type Result } from "../../result.js";
 
 /** Stable diagnostics emitted while decoding OneRoster 1.1 JSON. */
@@ -56,7 +57,18 @@ export type OneRosterV1p1ExtensionToken = string & {
   readonly __oneRosterV1p1ExtensionToken: unique symbol;
 };
 
-function diagnostic(
+const isFiniteNumber = Schema.is(Schema.Finite);
+const isNonEmptyString = Schema.is(Schema.NonEmptyString);
+const isBooleanToken = Schema.is(Schema.Literals(["true", "false"]));
+const isCalendarDate = Schema.is(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/)));
+const isDateTime = Schema.is(
+  Schema.String.check(
+    Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/),
+  ),
+);
+
+/** Construct a safe 1.1 payload diagnostic. */
+export function diagnostic(
   code: OneRosterV1p1PayloadDiagnosticCode,
   path: string,
   message: string,
@@ -78,7 +90,7 @@ export function parseOneRosterV1p1StringAt(
   path: string,
 ): Result<string, ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
   if (typeof input !== "string") return invalid("payload.invalid_type", path, "Expected a string.");
-  if (input.length === 0)
+  if (!isNonEmptyString(input))
     return invalid("payload.invalid_value", path, "Expected a non-empty string.");
   return ok(input);
 }
@@ -109,7 +121,7 @@ export function parseOneRosterV1p1DateAt(
 ): Result<OneRosterV1p1Date, ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
   const parsed = parseOneRosterV1p1StringAt(input, path);
   if (parsed._tag === "err") return parsed;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(parsed.value))
+  if (!isCalendarDate(parsed.value))
     return invalid("payload.invalid_format", path, "Expected an ISO calendar date.");
   const date = new Date(`${parsed.value}T00:00:00.000Z`);
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== parsed.value)
@@ -133,9 +145,7 @@ export function parseOneRosterV1p1DateTimeAt(
 ): Result<OneRosterV1p1DateTime, ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
   const parsed = parseOneRosterV1p1StringAt(input, path);
   if (parsed._tag === "err") return parsed;
-  if (
-    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(parsed.value)
-  )
+  if (!isDateTime(parsed.value))
     return invalid("payload.invalid_format", path, "Expected an RFC 3339 date-time.");
   const date = new Date(parsed.value);
   if (Number.isNaN(date.getTime()))
@@ -157,7 +167,7 @@ export function parseOneRosterV1p1NumberAt(
   input: unknown,
   path: string,
 ): Result<number, ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
-  return typeof input === "number" && Number.isFinite(input)
+  return isFiniteNumber(input)
     ? ok(input)
     : invalid("payload.invalid_type", path, "Expected a finite number.");
 }
@@ -169,24 +179,9 @@ export function parseOneRosterV1p1BooleanAt(
 ): Result<"true" | "false", ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
   const parsed = parseOneRosterV1p1StringAt(input, path);
   if (parsed._tag === "err") return parsed;
-  return parsed.value === "true" || parsed.value === "false"
+  return isBooleanToken(parsed.value)
     ? ok(parsed.value)
     : invalid("payload.invalid_value", path, "Expected the OneRoster true/false vocabulary.");
-}
-
-/** Parse a non-empty string array. */
-export function parseOneRosterV1p1StringArrayAt(
-  input: unknown,
-  path: string,
-): Result<ReadonlyArray<string>, ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
-  if (!Array.isArray(input)) return invalid("payload.invalid_type", path, "Expected an array.");
-  const values: Array<string> = [];
-  for (const [index, value] of input.entries()) {
-    const parsed = parseOneRosterV1p1StringAt(value, `${path}[${index}]`);
-    if (parsed._tag === "err") return parsed;
-    values.push(parsed.value);
-  }
-  return ok(values);
 }
 
 /** Parse a JSON-safe metadata object. */
@@ -214,7 +209,7 @@ function parseJsonValueAt(
 ): Result<OneRosterV1p1JsonValue, ReadonlyArray<OneRosterV1p1PayloadDiagnostic>> {
   if (input === null || typeof input === "string" || typeof input === "boolean") return ok(input);
   if (typeof input === "number") {
-    return Number.isFinite(input)
+    return isFiniteNumber(input)
       ? ok(input)
       : invalid("payload.invalid_value", path, "Expected a finite JSON number.");
   }
@@ -251,3 +246,6 @@ export function parseOneRosterV1p1TokenAt<TToken extends string>(
     ? invalid("payload.invalid_value", path, "The value is not in the required vocabulary.")
     : ok(token);
 }
+
+/** Diagnostics returned by synchronous 1.1 parsers. */
+export type Diagnostics = ReadonlyArray<OneRosterV1p1PayloadDiagnostic>;

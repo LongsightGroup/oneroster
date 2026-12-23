@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { parseCsvBytes, type CsvDocument } from "./csv.js";
 import {
   isOneRosterCsvDataFileName,
@@ -92,7 +93,8 @@ export function oneRosterManifestRows(
   return rows;
 }
 
-function parseOneRosterManifestDocument(
+/** Validate a tokenized manifest independently of the input transport. */
+export function parseOneRosterManifestDocument(
   document: CsvDocument,
   expectedOneRosterVersion: "1.2",
 ): Result<OneRosterManifest, readonly OneRosterCsvPackageDiagnostic[]> {
@@ -110,7 +112,7 @@ function parseOneRosterManifestDocument(
     ]);
   }
 
-  if (!rowEquals(header, ["propertyName", "value"])) {
+  if (!isManifestHeader(header)) {
     diagnostics.push(
       packageDiagnostic({
         code: "manifest.invalid_header",
@@ -408,12 +410,9 @@ function createAbsentFileModes(): Record<OneRosterCsvDataFileName, OneRosterMani
   };
 }
 
+const isFileMode = Schema.is(Schema.Literals(["absent", "bulk", "delta"]));
 function parseManifestFileMode(input: string): OneRosterManifestFileMode | undefined {
-  if (input === "absent" || input === "bulk" || input === "delta") {
-    return input;
-  }
-
-  return undefined;
+  return isFileMode(input) ? input : undefined;
 }
 
 function isKnownManifestProperty(propertyName: string): boolean {
@@ -440,16 +439,6 @@ function dataFileNameForManifestProperty(
   return isOneRosterCsvDataFileName(fileName) ? fileName : undefined;
 }
 
-function rowEquals(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  for (const [index, value] of right.entries()) {
-    if (left[index] !== value) {
-      return false;
-    }
-  }
-
-  return true;
-}
+const isManifestHeader = Schema.is(
+  Schema.Tuple([Schema.Literal("propertyName"), Schema.Literal("value")]),
+);

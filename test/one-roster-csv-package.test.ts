@@ -221,3 +221,50 @@ describe("parseOneRosterCsvZip", () => {
     }
   });
 });
+
+describe("CSV package diagnostic order", () => {
+  it("keeps entry errors before manifest errors and skips tables for an invalid manifest", () => {
+    const result = parseOneRosterCsvPackageEntries([
+      { path: "users.csv", bytes: new Uint8Array([255]) },
+      { path: "extra.csv", bytes: new Uint8Array() },
+      {
+        path: "manifest.csv",
+        bytes: textEncoder.encode(
+          manifestCsv({ oneRosterVersion: "1.1", modes: new Map([["users.csv", "bulk"]]) }),
+        ),
+      },
+    ]);
+    expect(expectPackageErr(result)).toMatchObject([
+      { code: "package.unknown_file", entryName: "extra.csv" },
+      { code: "manifest.invalid_oneroster_version", fileName: "manifest.csv" },
+    ]);
+  });
+
+  it("collects independent table failures in catalog order regardless of entry order", () => {
+    const manifest = manifestCsv({
+      modes: new Map([
+        ["users.csv", "bulk"],
+        ["orgs.csv", "bulk"],
+        ["categories.csv", "bulk"],
+        ["classes.csv", "bulk"],
+      ]),
+    });
+    const entries = [
+      { path: "users.csv", bytes: textEncoder.encode('sourcedId\n"unclosed') },
+      { path: "orgs.csv", bytes: new Uint8Array([255]) },
+      { path: "categories.csv", bytes: textEncoder.encode("sourcedId,title\na\nb") },
+      { path: "manifest.csv", bytes: textEncoder.encode(manifest) },
+      { path: "other.csv", bytes: new Uint8Array() },
+    ];
+    for (const input of [entries, entries.toReversed()]) {
+      expect(expectPackageErr(parseOneRosterCsvPackageEntries(input))).toMatchObject([
+        { code: "package.unknown_file", entryName: "other.csv" },
+        { code: "table.row_width_mismatch", fileName: "categories.csv", rowNumber: 2 },
+        { code: "table.row_width_mismatch", fileName: "categories.csv", rowNumber: 3 },
+        { code: "manifest.file_missing", fileName: "classes.csv" },
+        { code: "csv.invalid_utf8", fileName: "orgs.csv", rowNumber: 1, columnNumber: 1 },
+        { code: "csv.unclosed_quote", fileName: "users.csv", rowNumber: 2 },
+      ]);
+    }
+  });
+});

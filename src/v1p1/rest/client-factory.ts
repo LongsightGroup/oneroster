@@ -26,12 +26,12 @@ import {
   type OneRosterV1p1Query,
   type OneRosterV1p1QueryDiagnostic,
 } from "./query.js";
-import { createOneRosterV1p1RestTransport } from "./transport.js";
+import { createOneRosterV1p1TransportConfiguration } from "./transport.js";
 
 type Diagnostics = ReadonlyArray<OneRosterV1p1PayloadDiagnostic>;
 
 const registryAdapter = createRestRegistryAdapter({
-  createTransport: createOneRosterV1p1RestTransport,
+  createConfiguration: createOneRosterV1p1TransportConfiguration,
   findOperation: findOneRosterV1p1Operation,
   parseQuery: parseOneRosterV1p1QueryInput,
   errorDescriptors: {

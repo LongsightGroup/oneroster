@@ -6,7 +6,6 @@ import {
 import type { OneRosterCsvFullPackage } from "./one-roster-csv-full.js";
 import type { OneRosterCsvGradebookReferenceIndexes } from "./one-roster-csv-gradebook-types.js";
 import { isManifestDataFilePresent } from "./one-roster-csv-manifest.js";
-import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import { appendIndexedMapValue } from "./one-roster-csv-indexed-map.js";
 import type { OneRosterGuid } from "./one-roster-csv-primitive.js";
 import type { OneRosterCsvReferenceValidationMode } from "./one-roster-csv-record-reference-validation.js";
@@ -37,7 +36,6 @@ export type OneRosterCsvFullSemanticContext = {
   readonly gradebookIndexes: OneRosterCsvGradebookReferenceIndexes;
   readonly resourcesIndexes: OneRosterCsvResourcesReferenceIndexes;
   readonly semanticIndexes: OneRosterCsvFullSemanticIndexes;
-  readonly diagnostics: OneRosterCsvPackageDiagnostic[];
   readonly referenceMode: OneRosterCsvReferenceValidationMode;
   readonly isManifestFilePresent: (fileName: OneRosterCsvDataFileName) => boolean;
   readonly hasClassEnrollment: (
@@ -47,40 +45,45 @@ export type OneRosterCsvFullSemanticContext = {
 };
 
 /** Build private role indexes for cross-record semantic checks. */
-export function buildOneRosterCsvFullSemanticIndexes(
-  packageValue: OneRosterCsvFullPackage,
-  enrollmentIndexes: OneRosterEnrollmentRelationshipIndexes,
-): OneRosterCsvFullSemanticIndexes {
+export function buildRoleIndexes(roles: readonly OneRosterRoleRecord[]) {
+  const builder = createRoleIndexes();
+  for (const role of roles) builder.add(role);
+  return builder.indexes;
+}
+
+/** Update the two role lookups from one decoded record. */
+export function createRoleIndexes() {
   const rolesByUser = new Map<OneRosterGuid, OneRosterRoleRecord[]>();
   const rolesByUserOrg = new Map<string, OneRosterRoleRecord[]>();
 
-  for (const role of packageValue.rosteringPackage.roles) {
+  function add(role: OneRosterRoleRecord) {
     appendIndexedMapValue(rolesByUser, role.userSourcedId, role);
     appendIndexedMapValue(rolesByUserOrg, userOrgKey(role.userSourcedId, role.orgSourcedId), role);
   }
 
-  return {
-    enrollmentsByClassAndUser: enrollmentIndexes.enrollmentsByClassAndUser,
-    enrollmentsByUserSourcedId: enrollmentIndexes.enrollmentsByUserSourcedId,
-    rolesByUser,
-    rolesByUserOrg,
-  };
+  return { add, indexes: { rolesByUser, rolesByUserOrg } };
 }
 
-/** Build the shared semantic validation context for a full package. */
-export function buildOneRosterCsvFullSemanticContext(input: {
+/** Typed package and reference indexes shared by all semantic checks. */
+export type OneRosterCsvFullSemanticValidationInput = {
   readonly packageValue: OneRosterCsvFullPackage;
   readonly rosteringIndexes: OneRosterCsvRosteringReferenceIndexes;
   readonly gradebookIndexes: OneRosterCsvGradebookReferenceIndexes;
   readonly resourcesIndexes: OneRosterCsvResourcesReferenceIndexes;
   readonly enrollmentIndexes: OneRosterEnrollmentRelationshipIndexes;
-  readonly diagnostics: OneRosterCsvPackageDiagnostic[];
   readonly referenceMode: OneRosterCsvReferenceValidationMode;
-}): OneRosterCsvFullSemanticContext {
-  const semanticIndexes = buildOneRosterCsvFullSemanticIndexes(
-    input.packageValue,
-    input.enrollmentIndexes,
-  );
+};
+
+/** Build role indexes once for the full set of rules. */
+export function buildOneRosterCsvFullSemanticContext(
+  input: OneRosterCsvFullSemanticValidationInput,
+  roles = buildRoleIndexes(input.packageValue.rosteringPackage.roles),
+): OneRosterCsvFullSemanticContext {
+  const semanticIndexes = {
+    ...roles,
+    enrollmentsByClassAndUser: input.enrollmentIndexes.enrollmentsByClassAndUser,
+    enrollmentsByUserSourcedId: input.enrollmentIndexes.enrollmentsByUserSourcedId,
+  };
   const fileModes = input.packageValue.rosteringPackage.manifest.fileModes;
 
   return {
@@ -89,7 +92,6 @@ export function buildOneRosterCsvFullSemanticContext(input: {
     gradebookIndexes: input.gradebookIndexes,
     resourcesIndexes: input.resourcesIndexes,
     semanticIndexes,
-    diagnostics: input.diagnostics,
     referenceMode: input.referenceMode,
     isManifestFilePresent: (fileName) => isManifestDataFilePresent(fileModes, fileName),
     hasClassEnrollment: (classSourcedId, userSourcedId) =>

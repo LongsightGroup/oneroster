@@ -26,12 +26,12 @@ import type { OneRosterV1p2ConfigurationError, OneRosterV1p2RestError } from "./
 import { findOneRosterV1p2Operation, type OneRosterV1p2Operation } from "./operation.js";
 import { parseOneRosterV1p2QueryInput, type OneRosterV1p2Query } from "./query.js";
 import type { OneRosterV1p2QueryDiagnostic } from "./filter.js";
-import { createOneRosterV1p2RestTransport } from "./transport.js";
+import { createOneRosterV1p2TransportConfiguration } from "./transport.js";
 
 type Diagnostics = ReadonlyArray<OneRosterV1p2PayloadDiagnostic>;
 
 const registryAdapter = createRestRegistryAdapter({
-  createTransport: createOneRosterV1p2RestTransport,
+  createConfiguration: createOneRosterV1p2TransportConfiguration,
   findOperation: findOneRosterV1p2Operation,
   parseQuery: parseOneRosterV1p2QueryInput,
   errorDescriptors: {

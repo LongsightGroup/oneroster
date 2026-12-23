@@ -1,6 +1,5 @@
 import type { OneRosterCsvDataFileName } from "./one-roster-csv-file.js";
 import { isManifestDataFilePresent } from "./one-roster-csv-manifest.js";
-import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import type {
   OneRosterCsvReferenceValidationContext,
   OneRosterCsvReferenceValidationMode,
@@ -29,14 +28,12 @@ export function buildProfileReferenceValidationContextBase<TPackage, TIndexes>(
   rosteringPackage: OneRosterCsvRosteringPackage,
   rosteringIndexes: OneRosterCsvRosteringReferenceIndexes,
   indexes: TIndexes,
-  diagnostics: OneRosterCsvPackageDiagnostic[],
   referenceMode: OneRosterCsvReferenceValidationMode,
 ): OneRosterCsvProfileReferenceValidationContextBase<TPackage, TIndexes> {
   return {
     packageValue,
     rosteringIndexes,
     indexes,
-    diagnostics,
     referenceMode,
     isTargetFilePresent: createProfileManifestPresenceChecker(rosteringPackage),
   };

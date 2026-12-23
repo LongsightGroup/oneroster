@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { parseAndValidateOneRosterCsvFullZip } from "../src/index.js";
+import {
+  parseAndValidateOneRosterCsvFullZip,
+  parseAndValidateOneRosterCsvFullZipStream,
+  streamOneRosterCsvFullZipDiagnostics,
+  type OneRosterCsvFullZipValidationOptions,
+} from "../src/index.js";
 import {
   expectValidatedFullErr,
   expectValidatedFullOk,
@@ -46,9 +51,46 @@ import {
 
 const dateLastModified = "2025-01-02T03:04:05.006Z";
 
+async function validateBoth(bytes: Uint8Array, options: OneRosterCsvFullZipValidationOptions = {}) {
+  const result = parseAndValidateOneRosterCsvFullZip(bytes, options);
+  expect(await parseAndValidateOneRosterCsvFullZipStream(bytes, options)).toStrictEqual(result);
+  const streamed = await Array.fromAsync(streamOneRosterCsvFullZipDiagnostics(bytes, options));
+  const expected = result._tag === "err" ? result.error : [];
+  expect(streamed.map((item) => JSON.stringify(item)).toSorted()).toEqual(
+    expected.map((item) => JSON.stringify(item)).toSorted(),
+  );
+  return result;
+}
+
 describe("OneRoster full CSV semantic validation", () => {
-  it("accepts valid score scale mappings and CASE UUID URNs", () => {
-    const result = parseAndValidateOneRosterCsvFullZip(
+  it("reports references first and keeps every semantic failure in profile order", async () => {
+    const diagnostics = expectValidatedFullErr(
+      await validateBoth(
+        fullSemanticZip({
+          "classes.csv": classesCsv([
+            classRow({ schoolSourcedId: "org-root", termSourcedIds: "as-1" }),
+          ]),
+          "scoreScales.csv": scoreScalesCsv([
+            scoreScaleRow({ scoreScaleValue: "bad,{A:B:C},{A:1}" }),
+          ]),
+          "userResources.csv": userResourcesCsv([userResourceRow({ orgSourcedId: "missing" })]),
+        }),
+      ),
+    );
+
+    expect(diagnostics.map(({ code, fileName, rowNumber }) => [code, fileName, rowNumber])).toEqual(
+      [
+        ["reference.missing_target_record", "userResources.csv", 2],
+        ["semantic.org_type_mismatch", "classes.csv", 2],
+        ["semantic.invalid_score_scale_mapping", "scoreScales.csv", 2],
+        ["semantic.invalid_score_scale_mapping", "scoreScales.csv", 2],
+        ["semantic.user_resource_class_org_mismatch", "userResources.csv", 2],
+      ],
+    );
+  });
+
+  it("accepts valid score scale mappings and CASE UUID URNs", async () => {
+    const result = await validateBoth(
       fullSemanticZip({
         "scoreScales.csv": scoreScalesCsv([
           scoreScaleRow({ scoreScaleValue: "{Pass:50},{A:7-10},{60-69:B}" }),
@@ -71,9 +113,9 @@ describe("OneRoster full CSV semantic validation", () => {
     expectValidatedFullOk(result);
   });
 
-  it("rejects malformed score scale mappings and invalid CASE UUID URNs", () => {
+  it("rejects malformed score scale mappings and invalid CASE UUID URNs", async () => {
     const diagnostics = expectValidatedFullErr(
-      parseAndValidateOneRosterCsvFullZip(
+      await validateBoth(
         fullSemanticZip({
           "scoreScales.csv": scoreScalesCsv([
             scoreScaleRow({ sourcedId: "score-scale-1", scoreScaleValue: "A:94" }),
@@ -118,9 +160,9 @@ describe("OneRoster full CSV semantic validation", () => {
     );
   });
 
-  it("validates result class consistency and class membership fallback", () => {
+  it("validates result class consistency and class membership fallback", async () => {
     const diagnostics = expectValidatedFullErr(
-      parseAndValidateOneRosterCsvFullZip(
+      await validateBoth(
         fullSemanticZip({
           "results.csv": resultsCsv([
             resultRow({ sourcedId: "result-class-mismatch", classSourcedId: "class-missing" }),
@@ -156,9 +198,9 @@ describe("OneRoster full CSV semantic validation", () => {
     );
   });
 
-  it("validates primary roles, primary org roles, and profile ownership", () => {
+  it("validates primary roles, primary org roles, and profile ownership", async () => {
     const diagnostics = expectValidatedFullErr(
-      parseAndValidateOneRosterCsvFullZip(
+      await validateBoth(
         fullSemanticZip({
           "users.csv": usersCsv([
             userRow({
@@ -205,8 +247,8 @@ describe("OneRoster full CSV semantic validation", () => {
     );
   });
 
-  it("accepts administrator enrollments backed by ancestor administrator roles", () => {
-    const result = parseAndValidateOneRosterCsvFullZip(
+  it("accepts administrator enrollments backed by ancestor administrator roles", async () => {
+    const result = await validateBoth(
       fullSemanticZip({
         "roles.csv": rolesCsv([
           roleRow({
@@ -236,9 +278,9 @@ describe("OneRoster full CSV semantic validation", () => {
     expectValidatedFullOk(result);
   });
 
-  it("validates academic session and school org type constraints", () => {
+  it("validates academic session and school org type constraints", async () => {
     const diagnostics = expectValidatedFullErr(
-      parseAndValidateOneRosterCsvFullZip(
+      await validateBoth(
         fullSemanticZip({
           "academicSessions.csv": academicSessionsCsv([
             academicSessionRow({ sourcedId: "as-parent", title: "School Year" }),
@@ -294,9 +336,9 @@ describe("OneRoster full CSV semantic validation", () => {
     );
   });
 
-  it("validates userResource class/org, enrollment, and resource role semantics", () => {
+  it("validates userResource class/org, enrollment, and resource role semantics", async () => {
     const diagnostics = expectValidatedFullErr(
-      parseAndValidateOneRosterCsvFullZip(
+      await validateBoth(
         fullSemanticZip({
           "resources.csv": resourcesCsv([resourceRow({ roles: "parent" })]),
           "userResources.csv": userResourcesCsv([
@@ -334,7 +376,7 @@ describe("OneRoster full CSV semantic validation", () => {
     );
   });
 
-  it("skips delta semantic rows by default and validates them in allRows mode", () => {
+  it("skips delta semantic rows by default and validates them in allRows mode", async () => {
     const bytes = zipPackage({
       "manifest.csv": manifestCsv({ modes: new Map([["scoreScales.csv", "delta"]]) }),
       "scoreScales.csv": scoreScalesCsv([
@@ -346,12 +388,10 @@ describe("OneRoster full CSV semantic validation", () => {
       ]),
     });
 
-    expectValidatedFullOk(parseAndValidateOneRosterCsvFullZip(bytes));
+    expectValidatedFullOk(await validateBoth(bytes));
 
     expect(
-      expectValidatedFullErr(
-        parseAndValidateOneRosterCsvFullZip(bytes, { referenceMode: "allRows" }),
-      ),
+      expectValidatedFullErr(await validateBoth(bytes, { referenceMode: "allRows" })),
     ).toContainEqual(
       expect.objectContaining({
         code: "semantic.invalid_score_scale_mapping",
@@ -361,9 +401,9 @@ describe("OneRoster full CSV semantic validation", () => {
     );
   });
 
-  it("keeps semantic diagnostics free of raw IDs and PII-bearing payload values", () => {
+  it("keeps semantic diagnostics free of raw IDs and PII-bearing payload values", async () => {
     const diagnostics = expectValidatedFullErr(
-      parseAndValidateOneRosterCsvFullZip(
+      await validateBoth(
         fullSemanticZip({
           "users.csv": usersCsv([
             userRow({

@@ -1,3 +1,4 @@
+import * as Checked from "effect/Result";
 import { unzipSync } from "fflate";
 
 import { err, ok, type Result } from "./result.js";
@@ -24,6 +25,7 @@ export type ZipReadOptions = {
 /** Stable ZIP intake diagnostic code. */
 export type ZipDiagnosticCode =
   | "zip.input_too_large"
+  | "zip.read_failed"
   | "zip.invalid_archive"
   | "zip.entry_count_exceeded"
   | "zip.entry_empty_name"
@@ -176,97 +178,103 @@ export function readZipEntries(
 ): Result<readonly ZipEntry[], ZipDiagnostic> {
   const limits = resolveZipReadLimits(options.limits);
 
-  if (bytes.byteLength > limits.maxCompressedBytes) {
-    return err(
-      zipDiagnostic({
-        code: "zip.input_too_large",
-        message: "ZIP archive exceeds the configured compressed size limit.",
-        limit: limits.maxCompressedBytes,
-        actual: bytes.byteLength,
-      }),
-    );
-  }
+  const sizeError = checkZipInputSize(bytes.byteLength, limits);
+  if (sizeError) return err(sizeError);
 
-  let files: Record<string, Uint8Array>;
+  const decoded = Checked.try({
+    try: () => unzipSync(bytes),
+    catch: () =>
+      zipDiagnostic({ code: "zip.invalid_archive", message: "ZIP archive could not be read." }),
+  });
+  return decoded._tag === "Failure"
+    ? err(decoded.failure)
+    : validateZipEntries(decoded.success, limits);
+}
 
-  try {
-    files = unzipSync(bytes);
-  } catch {
-    return err(
-      zipDiagnostic({
-        code: "zip.invalid_archive",
-        message: "ZIP archive could not be read.",
-      }),
-    );
-  }
-
+function validateZipEntries(
+  files: Readonly<Record<string, Uint8Array>>,
+  limits: ResolvedZipReadLimits,
+): Result<readonly ZipEntry[], ZipDiagnostic> {
   const fileEntries = Object.entries(files);
 
-  if (fileEntries.length > limits.maxEntries) {
-    return err(
-      zipDiagnostic({
-        code: "zip.entry_count_exceeded",
-        message: "ZIP archive contains too many entries.",
-        limit: limits.maxEntries,
-        actual: fileEntries.length,
-      }),
-    );
-  }
-
-  const seenPaths = new Set<string>();
+  const guard = zipEntryGuard(limits);
   const entries: ZipEntry[] = [];
-  let totalUncompressedBytes = 0;
-
-  for (const [entryName, entryBytes] of fileEntries) {
-    const path = parseRootZipEntryPath(entryName);
-
-    if (path._tag === "err") {
-      return path;
-    }
-
-    if (seenPaths.has(path.value)) {
-      return err(
-        zipDiagnostic({
-          code: "zip.entry_duplicate_name",
-          message: "ZIP archive contains duplicate file names.",
-          entryName: path.value,
-        }),
-      );
-    }
-
-    if (entryBytes.byteLength > limits.maxEntryBytes) {
-      return err(
-        zipDiagnostic({
-          code: "zip.entry_too_large",
-          message: "ZIP entry exceeds the configured uncompressed size limit.",
-          entryName: path.value,
-          limit: limits.maxEntryBytes,
-          actual: entryBytes.byteLength,
-        }),
-      );
-    }
-
-    totalUncompressedBytes += entryBytes.byteLength;
-
-    if (totalUncompressedBytes > limits.maxTotalEntryBytes) {
-      return err(
-        zipDiagnostic({
-          code: "zip.total_uncompressed_size_exceeded",
-          message: "ZIP archive exceeds the configured total uncompressed size limit.",
-          limit: limits.maxTotalEntryBytes,
-          actual: totalUncompressedBytes,
-        }),
-      );
-    }
-
-    seenPaths.add(path.value);
-    entries.push({ path: path.value, bytes: entryBytes });
+  for (const [path, bytes] of fileEntries) {
+    const error = guard.begin(path, fileEntries.length) ?? guard.add(bytes.byteLength);
+    if (error) return err(error);
+    entries.push({ path, bytes });
   }
-
   return ok(entries);
 }
 
-function resolveZipReadLimits(limits?: ZipReadLimits): ResolvedZipReadLimits {
+/** Check the compressed archive budget as input is received. */
+export function checkZipInputSize(
+  actual: number,
+  limits: ResolvedZipReadLimits,
+): ZipDiagnostic | undefined {
+  if (actual > limits.maxCompressedBytes)
+    return zipDiagnostic({
+      code: "zip.input_too_large",
+      message: "ZIP archive exceeds the configured compressed size limit.",
+      limit: limits.maxCompressedBytes,
+      actual,
+    });
+  return undefined;
+}
+
+/** Apply identical path, count and inflation limits to complete and streamed entries. */
+export function zipEntryGuard(limits: ResolvedZipReadLimits) {
+  const seen = new Set<string>();
+  let current = "";
+  let size = 0;
+  let total = 0;
+  return {
+    begin(entryName: string, count = seen.size + 1): ZipDiagnostic | undefined {
+      if (count > limits.maxEntries)
+        return zipDiagnostic({
+          code: "zip.entry_count_exceeded",
+          message: "ZIP archive contains too many entries.",
+          limit: limits.maxEntries,
+          actual: count,
+        });
+      const path = parseRootZipEntryPath(entryName);
+      if (path._tag === "err") return path.error;
+      if (seen.has(entryName))
+        return zipDiagnostic({
+          code: "zip.entry_duplicate_name",
+          message: "ZIP archive contains duplicate file names.",
+          entryName,
+        });
+      seen.add(entryName);
+      current = entryName;
+      size = 0;
+      return undefined;
+    },
+    add(bytes: number): ZipDiagnostic | undefined {
+      size += bytes;
+      total += bytes;
+      if (size > limits.maxEntryBytes)
+        return zipDiagnostic({
+          code: "zip.entry_too_large",
+          message: "ZIP entry exceeds the configured uncompressed size limit.",
+          entryName: current,
+          limit: limits.maxEntryBytes,
+          actual: size,
+        });
+      if (total > limits.maxTotalEntryBytes)
+        return zipDiagnostic({
+          code: "zip.total_uncompressed_size_exceeded",
+          message: "ZIP archive exceeds the configured total uncompressed size limit.",
+          limit: limits.maxTotalEntryBytes,
+          actual: total,
+        });
+      return undefined;
+    },
+  };
+}
+
+/** Fill in omitted ZIP budgets without overriding explicit zero limits. */
+export function resolveZipReadLimits(limits?: ZipReadLimits): ResolvedZipReadLimits {
   return {
     maxCompressedBytes: limits?.maxCompressedBytes ?? defaultZipReadLimits.maxCompressedBytes,
     maxEntries: limits?.maxEntries ?? defaultZipReadLimits.maxEntries,

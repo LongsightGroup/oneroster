@@ -1,106 +1,131 @@
-import { packageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
+import * as Getter from "effect/SchemaGetter";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as SchemaIssue from "effect/SchemaIssue";
+import { decodeUnknownResult } from "effect/SchemaParser";
+import {
+  packageDiagnostic,
+  type OneRosterCsvPackageDiagnosticCode,
+} from "./one-roster-csv-package-diagnostic.js";
 import type { OneRosterCsvRecordRowContext } from "./one-roster-csv-record-context.js";
-import type { OneRosterCsvFieldRequiredness } from "./one-roster-csv-record-schema.js";
 
-/** Read one CSV cell by header, reporting missing schema headers. */
-export function readOneRosterCsvRecordCell(
-  context: OneRosterCsvRecordRowContext,
-  field: string,
-): string | undefined {
-  const value = context.row.valuesByHeader[field];
+type CellProblem = {
+  readonly code: Extract<OneRosterCsvPackageDiagnosticCode, `row.${string}`>;
+  readonly message: string;
+  readonly expected: string;
+  readonly actual: string;
+};
 
-  if (value !== undefined) {
-    return value;
+/** Carry only safe binding diagnostics through the schema issue tree. */
+export class CellIssue extends SchemaIssue.InvalidValue {
+  readonly problem: CellProblem;
+  readonly count: number;
+  constructor(problem: CellProblem, count = 1) {
+    super();
+    this.problem = problem;
+    this.count = count;
   }
-
-  context.diagnostics.push(
-    packageDiagnostic({
-      code: "schema.missing_header",
-      message: "OneRoster CSV table is missing a spec-defined header.",
-      fileName: context.table.fileName,
-      rowNumber: context.row.rowNumber,
-      field,
-    }),
-  );
-  return undefined;
 }
 
-/** Read a cell and enforce requiredness before downstream field parsing. */
-export function readPossiblyRequiredOneRosterCsvRecordCell(
-  context: OneRosterCsvRecordRowContext,
-  field: string,
-  requiredness: OneRosterCsvFieldRequiredness,
-): string | undefined {
-  const value = readOneRosterCsvRecordCell(context, field);
+/** Bind a cell's CSV text parser and formatter to its decoded value schema. */
+export function cell<A>(
+  target: Schema.Codec<A, A>,
+  parse: (value: string) => A | CellIssue,
+  format: (value: A) => string = (value) => (value === undefined ? "" : String(value)),
+) {
+  const codec = Schema.String.pipe(
+    Schema.decodeTo(target, {
+      decode: Getter.transformEffect((input: string) => {
+        const result = parse(input);
+        return result instanceof CellIssue ? Effect.fail(result) : Effect.succeed(result);
+      }),
+      encode: Getter.transform(format),
+    }),
+  );
+  return Object.assign(codec, { parseCell: parse });
+}
 
-  if (value === undefined) {
+/** Flat tables use only the bidirectional cells created above. */
+export type FlatColumns = {
+  readonly fields: Readonly<Record<string, { readonly parseCell: (text: string) => unknown }>>;
+};
+
+/** Run the codec's own transformations into a fresh record, then check its decoded schema. */
+export function decodeFlatColumns<S extends Schema.ConstraintDecoder<object> & FlatColumns>(
+  schema: S,
+) {
+  const columns = Object.entries(schema.fields).map(([name, codec]) => ({
+    name,
+    parse: codec.parseCell,
+  }));
+  // Reserve all slots in schema order without sharing any decoded values between rows.
+  const shape = Object.fromEntries(columns.map(({ name }) => [name, undefined]));
+  const valid = Schema.is(schema);
+  const diagnose = decodeColumns(schema);
+  function populate(input: Readonly<Record<string, string>>, record: Record<string, unknown>) {
+    for (const { name, parse } of columns) {
+      const text = input[name];
+      if (typeof text !== "string" || !Object.hasOwn(input, name)) return false;
+      const value = parse(text);
+      if (value instanceof CellIssue) return false;
+      record[name] = value;
+    }
+    return true;
+  }
+
+  return (context: OneRosterCsvRecordRowContext): S["Type"] | undefined => {
+    const input = context.row.valuesByHeader;
+    const fields = { ...shape };
+    // Keep the full codec as the authority for all failures and their ordering.
+    return populate(input, fields) && valid(fields) ? fields : diagnose(context, input);
+  };
+}
+
+/** Compile a column group once and translate all failures in schema order. */
+export function decodeColumns<S extends Schema.ConstraintDecoder<unknown>>(schema: S) {
+  const decode = decodeUnknownResult(schema, { errors: "all" });
+  return (context: OneRosterCsvRecordRowContext, input: unknown): S["Type"] | undefined => {
+    const result = decode(input);
+    if (result._tag === "Success") return result.success;
+    report(context, result.failure, "");
     return undefined;
-  }
-
-  if (value !== "" || requiredness === "optional") {
-    return value;
-  }
-
-  context.diagnostics.push(
-    packageDiagnostic({
-      code: "row.missing_required_value",
-      message: "OneRoster required fields must not be blank.",
-      fileName: context.table.fileName,
-      rowNumber: context.row.rowNumber,
-      field,
-      expected: "non-empty value",
-      actual: "empty",
-    }),
-  );
-  return undefined;
+  };
 }
 
-/** Split a comma-delimited OneRoster list cell into non-empty items. */
-export function splitOneRosterCsvRecordList(
+function report(
   context: OneRosterCsvRecordRowContext,
+  issue: SchemaIssue.Issue,
   field: string,
-  value: string,
-  requiredness: OneRosterCsvFieldRequiredness,
-): ReadonlyArray<string> | undefined {
-  if (value === "") {
-    if (requiredness === "required") {
+): void {
+  const location = { fileName: context.table.fileName, rowNumber: context.row.rowNumber, field };
+  if (issue instanceof CellIssue) {
+    for (let i = 0; i < issue.count; i++)
+      context.diagnostics.push(packageDiagnostic({ ...location, ...issue.problem }));
+    return;
+  }
+  switch (issue._tag) {
+    case "Composite":
+      for (const child of issue.issues) report(context, child, field);
+      return;
+    case "Encoding":
+    case "Filter":
+      report(context, issue.issue, field);
+      return;
+    case "Pointer":
+      report(context, issue.issue, String(issue.path.at(-1)));
+      return;
+    case "InvalidType":
+    case "MissingKey":
+    case "InvalidValue":
       context.diagnostics.push(
         packageDiagnostic({
-          code: "row.missing_required_value",
-          message: "OneRoster required fields must not be blank.",
-          fileName: context.table.fileName,
-          rowNumber: context.row.rowNumber,
-          field,
-          expected: "non-empty value",
-          actual: "empty",
+          ...location,
+          code: "schema.missing_header",
+          message: "OneRoster CSV table is missing a spec-defined header.",
         }),
       );
-      return undefined;
-    }
-
-    return [];
+      return;
+    default:
+      throw new Error("Unexpected OneRoster CSV column schema issue.");
   }
-
-  const values = value.split(",");
-
-  for (const item of values) {
-    if (item !== "") {
-      continue;
-    }
-
-    context.diagnostics.push(
-      packageDiagnostic({
-        code: "row.invalid_list",
-        message: "OneRoster list fields must not contain empty list items.",
-        fileName: context.table.fileName,
-        rowNumber: context.row.rowNumber,
-        field,
-        expected: "comma-delimited non-empty items",
-        actual: "empty list item",
-      }),
-    );
-    return undefined;
-  }
-
-  return values;
 }

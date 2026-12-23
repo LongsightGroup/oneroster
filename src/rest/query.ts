@@ -1,3 +1,6 @@
+import * as Schema from "effect/Schema";
+import { decodeUnknownResult } from "effect/SchemaParser";
+import { fieldPath, isPositiveBound, isNonNegativeBound } from "./query-schema.js";
 import { err, ok, type Result } from "../result.js";
 import type { OneRosterRestQuery } from "./transport.js";
 
@@ -73,12 +76,19 @@ export function createOneRosterRestQueryParser<TFilter, TDiagnostic>(
   type QueryResult<TValue> = Result<TValue, ReadonlyArray<TDiagnostic>>;
   const diagnostic = grammar.createDiagnostic;
 
+  const integer = Schema.Number.check(Schema.makeFilter(Number.isInteger));
+  const validLimit = grammar.requireSafeIntegers
+    ? isPositiveBound
+    : Schema.is(integer.check(Schema.isGreaterThan(0)));
+  const validOffset = grammar.requireSafeIntegers
+    ? isNonNegativeBound
+    : Schema.is(integer.check(Schema.isGreaterThanOrEqualTo(0)));
+
   function create(input: Query): QueryResult<Query> {
-    const validInteger = grammar.requireSafeIntegers ? Number.isSafeInteger : Number.isInteger;
-    if (input.limit !== undefined && (!validInteger(input.limit) || input.limit <= 0)) {
+    if (input.limit !== undefined && !validLimit(input.limit)) {
       return err([diagnostic("invalid_value", "$.limit", "limit must be a positive integer.")]);
     }
-    if (input.offset !== undefined && (!validInteger(input.offset) || input.offset < 0)) {
+    if (input.offset !== undefined && !validOffset(input.offset)) {
       return err([
         diagnostic("invalid_value", "$.offset", "offset must be a non-negative integer."),
       ]);
@@ -108,31 +118,40 @@ export function createOneRosterRestQueryParser<TFilter, TDiagnostic>(
   }
 
   function parse(input: unknown): QueryResult<Query> {
-    if (!isRecord(input)) {
-      return err([diagnostic("invalid_value", "$", "query must be an object.")]);
+    const decoded = decodeQuery(input);
+    if (decoded._tag === "Failure") {
+      const issue = decoded.failure;
+      const first = issue._tag === "Composite" ? issue.issues[0] : issue;
+      const key = first._tag === "Pointer" ? first.path[0] : undefined;
+      switch (key) {
+        case "limit":
+        case "offset":
+          return err([
+            diagnostic("invalid_value", `$.${key}`, "The query value must be a number."),
+          ]);
+        case "sort":
+          return err([diagnostic("invalid_value", "$.sort", "The query value must be a string.")]);
+        case "orderBy":
+          return err([diagnostic("invalid_value", "$.orderBy", "orderBy must be asc or desc.")]);
+        case "fields":
+          return err([
+            diagnostic("invalid_value", "$.fields", "fields must be an array of strings."),
+          ]);
+        default:
+          return err([diagnostic("invalid_value", "$", "query must be an object.")]);
+      }
     }
-    const limit = optionalNumber(input["limit"], "$.limit", diagnostic);
-    if (limit._tag === "err") return limit;
-    const offset = optionalNumber(input["offset"], "$.offset", diagnostic);
-    if (offset._tag === "err") return offset;
-    const sort = optionalString(input["sort"], "$.sort", diagnostic);
-    if (sort._tag === "err") return sort;
-    const orderBy = optionalOrderBy(input["orderBy"], diagnostic);
-    if (orderBy._tag === "err") return orderBy;
-    const fields = optionalFields(input["fields"], diagnostic);
-    if (fields._tag === "err") return fields;
+    const { limit, offset, sort, orderBy, fields, filter: rawFilter } = decoded.success;
     const filter =
-      input["filter"] === undefined
-        ? ok<TFilter | undefined>(undefined)
-        : grammar.parseFilter(input["filter"]);
+      rawFilter === undefined ? ok<TFilter | undefined>(undefined) : grammar.parseFilter(rawFilter);
     if (filter._tag === "err") return filter;
     return create({
-      ...(limit.value === undefined ? {} : { limit: limit.value }),
-      ...(offset.value === undefined ? {} : { offset: offset.value }),
-      ...(sort.value === undefined ? {} : { sort: sort.value }),
-      ...(orderBy.value === undefined ? {} : { orderBy: orderBy.value }),
+      ...(limit === undefined ? {} : { limit }),
+      ...(offset === undefined ? {} : { offset }),
+      ...(sort === undefined ? {} : { sort }),
+      ...(orderBy === undefined ? {} : { orderBy }),
       ...(filter.value === undefined ? {} : { filter: filter.value }),
-      ...(fields.value === undefined ? {} : { fields: fields.value }),
+      ...(fields === undefined ? {} : { fields }),
     });
   }
 
@@ -212,7 +231,7 @@ function parseUrlInteger<TDiagnostic>(
   diagnostic: OneRosterRestQueryGrammar<unknown, TDiagnostic>["createDiagnostic"],
 ): Result<number | undefined, ReadonlyArray<TDiagnostic>> {
   if (input === undefined) return ok(undefined);
-  if (!/^(?:0|[1-9][0-9]*)$/.test(input)) {
+  if (!validUrlInteger(input)) {
     return err([diagnostic("invalid_value", path, "The query parameter must be an integer.")]);
   }
   return ok(Number(input));
@@ -226,7 +245,7 @@ function parseUrlOrderBy<TDiagnostic>(
   input: string | undefined,
   diagnostic: OneRosterRestQueryGrammar<unknown, TDiagnostic>["createDiagnostic"],
 ): Result<"asc" | "desc" | undefined, ReadonlyArray<TDiagnostic>> {
-  if (input === undefined || input === "asc" || input === "desc") return ok(input);
+  if (input === undefined || validOrder(input)) return ok(input);
   return err([diagnostic("invalid_value", "$.orderBy", "orderBy must be either asc or desc.")]);
 }
 
@@ -291,57 +310,20 @@ export function serializeOneRosterRestQuery<TFilter, TDiagnostic>(
   return ok(params.toString());
 }
 
-function optionalNumber<TDiagnostic>(
-  input: unknown,
-  path: string,
-  diagnostic: OneRosterRestQueryGrammar<unknown, TDiagnostic>["createDiagnostic"],
-): Result<number | undefined, ReadonlyArray<TDiagnostic>> {
-  if (input === undefined) return ok(undefined);
-  return typeof input === "number"
-    ? ok(input)
-    : err([diagnostic("invalid_value", path, "The query value must be a number.")]);
-}
+const order = Schema.Literals(["asc", "desc"]);
+const validOrder = Schema.is(order);
+const validFieldPath = Schema.is(fieldPath);
+const validFields = Schema.is(Schema.NonEmptyArray(fieldPath));
+const validUrlInteger = Schema.is(Schema.String.check(Schema.isPattern(/^(?:0|[1-9][0-9]*)$/)));
 
-function optionalString<TDiagnostic>(
-  input: unknown,
-  path: string,
-  diagnostic: OneRosterRestQueryGrammar<unknown, TDiagnostic>["createDiagnostic"],
-): Result<string | undefined, ReadonlyArray<TDiagnostic>> {
-  if (input === undefined) return ok(undefined);
-  return typeof input === "string"
-    ? ok(input)
-    : err([diagnostic("invalid_value", path, "The query value must be a string.")]);
-}
-
-function optionalOrderBy<TDiagnostic>(
-  input: unknown,
-  diagnostic: OneRosterRestQueryGrammar<unknown, TDiagnostic>["createDiagnostic"],
-): Result<"asc" | "desc" | undefined, ReadonlyArray<TDiagnostic>> {
-  if (input === undefined) return ok(undefined);
-  return input === "asc" || input === "desc"
-    ? ok(input)
-    : err([diagnostic("invalid_value", "$.orderBy", "orderBy must be asc or desc.")]);
-}
-
-function optionalFields<TDiagnostic>(
-  input: unknown,
-  diagnostic: OneRosterRestQueryGrammar<unknown, TDiagnostic>["createDiagnostic"],
-): Result<ReadonlyArray<string> | undefined, ReadonlyArray<TDiagnostic>> {
-  if (input === undefined) return ok(undefined);
-  if (!Array.isArray(input) || !input.every((field) => typeof field === "string")) {
-    return err([diagnostic("invalid_value", "$.fields", "fields must be an array of strings.")]);
-  }
-  return ok(input.filter((field): field is string => typeof field === "string"));
-}
-
-function validFieldPath(value: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(value);
-}
-
-function validFields(fields: ReadonlyArray<string>): boolean {
-  return fields.length > 0 && fields.every(validFieldPath);
-}
-
-function isRecord(input: unknown): input is Readonly<Record<string, unknown>> {
-  return input !== null && typeof input === "object" && !Array.isArray(input);
-}
+// Check the wire shape before the version-specific filter and combination rules.
+const decodeQuery = decodeUnknownResult(
+  Schema.Struct({
+    limit: Schema.optional(Schema.Number),
+    offset: Schema.optional(Schema.Number),
+    sort: Schema.optional(Schema.String),
+    orderBy: Schema.optional(order),
+    fields: Schema.optional(Schema.Array(Schema.String)),
+    filter: Schema.optional(Schema.Unknown),
+  }),
+);

@@ -1,3 +1,4 @@
+import { csvVocabulary } from "./one-roster-csv-vocabulary.js";
 import type { OneRosterCsvRosteringFileName } from "./one-roster-csv-rostering-types.js";
 export {
   formatVocabularyExpected,
@@ -164,23 +165,23 @@ export const rosteringTableHeaders: Readonly<
   "userProfiles.csv": userProfileHeaders,
 };
 
-export const academicSessionTypeValues = [
+export const academicSessionTypeValues = csvVocabulary([
   "gradingPeriod",
   "semester",
   "schoolYear",
   "term",
-] as const;
-export const orgTypeValues = [
+]);
+export const orgTypeValues = csvVocabulary([
   "department",
   "school",
   "district",
   "local",
   "state",
   "national",
-] as const;
-export const classTypeValues = ["homeroom", "scheduled"] as const;
-export const roleTypeValues = ["primary", "secondary"] as const;
-export const roleValues = [
+]);
+export const classTypeValues = csvVocabulary(["homeroom", "scheduled"]);
+export const roleTypeValues = csvVocabulary(["primary", "secondary"]);
+export const roleValues = csvVocabulary([
   "aide",
   "counselor",
   "districtAdministrator",
@@ -193,6 +194,11 @@ export const roleValues = [
   "student",
   "systemAdministrator",
   "teacher",
-] as const;
-export const enrollmentRoleValues = ["administrator", "proctor", "student", "teacher"] as const;
-export const demographicsSexValues = ["male", "female", "unspecified", "other"] as const;
+]);
+export const enrollmentRoleValues = csvVocabulary([
+  "administrator",
+  "proctor",
+  "student",
+  "teacher",
+]);
+export const demographicsSexValues = csvVocabulary(["male", "female", "unspecified", "other"]);

@@ -1,13 +1,16 @@
+import * as Effect from "effect/Effect";
+import {
+  createTransportService,
+  iteratePages,
+  runOperation,
+  type TransportService,
+} from "./transport-service.js";
 import { err, ok, type Result } from "../result.js";
 import type {
-  OneRosterRestCollectionBounds,
-  OneRosterRestCollectionRequest,
-  OneRosterRestIterationBounds,
+  OneRosterRestMechanicsConfiguration,
   OneRosterRestOperation,
   OneRosterRestPage,
   OneRosterRestQuery,
-  OneRosterRestTransportRequest,
-  OneRosterRestTransportResponse,
 } from "./transport.js";
 import type {
   OneRosterRestCollectAllOptions,
@@ -15,7 +18,6 @@ import type {
   OneRosterRestReadOptions,
   OneRosterRestRuntimeOptionReader,
   OneRosterRestWriteOptionReader,
-  OneRosterRestWriteOptions,
 } from "./runtime-options.js";
 import type { OneRosterRestRegistryClient } from "./client-types.js";
 import {
@@ -106,12 +108,9 @@ export interface OneRosterRestRegistryClientOptions<
   readonly singletonPayloadMessage: string;
   readonly writePayloadMessage: string;
   readonly sourcedIdMessage: string;
-  readonly createTransport: (
+  readonly createConfiguration: (
     input: unknown,
-  ) => Result<
-    OneRosterRestRegistryTransport<TOperation, TQuery, TError, TDiagnostic>,
-    TConfigurationError
-  >;
+  ) => Result<OneRosterRestMechanicsConfiguration<TOperation, TQuery, TError>, TConfigurationError>;
   readonly findOperation: (operationId: string) => TOperation | undefined;
   readonly incompleteRegistryError: (operationId: string, message?: string) => TConfigurationError;
   readonly singletonPayloadError: (operationId: string, message: string) => TError;
@@ -133,29 +132,6 @@ export interface OneRosterRestRegistryClientOptions<
     OneRosterRestCollectAllOptions<TQuery>
   >;
   readonly readWriteRuntimeOptions: OneRosterRestWriteOptionReader<TError>;
-}
-
-/** The transport contract needed by the registry method installer. */
-export interface OneRosterRestRegistryTransport<
-  TOperation extends OneRosterRestOperation,
-  TQuery extends OneRosterRestQuery,
-  TError,
-  TDiagnostic extends OneRosterRestRegistryDiagnostic,
-> {
-  request<TValue>(
-    input: OneRosterRestTransportRequest<TOperation, TQuery, TValue, TDiagnostic>,
-  ): Promise<Result<OneRosterRestTransportResponse<TValue>, TError>>;
-  requestPage<TValue>(
-    input: OneRosterRestCollectionRequest<TOperation, TQuery, TValue, TDiagnostic>,
-  ): Promise<Result<OneRosterRestPage<TValue>, TError>>;
-  iteratePages<TValue>(
-    input: OneRosterRestCollectionRequest<TOperation, TQuery, TValue, TDiagnostic> &
-      OneRosterRestIterationBounds,
-  ): AsyncGenerator<Result<OneRosterRestPage<TValue>, TError>, void, void>;
-  collectAll<TValue>(
-    input: OneRosterRestCollectionRequest<TOperation, TQuery, TValue, TDiagnostic> &
-      OneRosterRestCollectionBounds,
-  ): Promise<Result<ReadonlyArray<TValue>, TError>>;
 }
 
 interface OneRosterRestMethodOptions<TQuery extends OneRosterRestQuery> {
@@ -324,8 +300,11 @@ export function createOneRosterRestClientFromRegistry<
   >,
   TConfigurationError
 > {
-  const transport = options.createTransport(input);
-  if (transport._tag === "err") return transport;
+  const configuration = options.createConfiguration(input);
+  if (configuration._tag === "err") return configuration;
+  const transport = createTransportService<TOperation, TQuery, TError, TDiagnostic>(
+    configuration.value,
+  );
   const client: Record<string, unknown> = {};
   const expectedKeys: Array<string> = [];
   for (const [operationId, definition] of Object.entries(definitions)) {
@@ -340,12 +319,12 @@ export function createOneRosterRestClientFromRegistry<
       );
     }
     expectedKeys.push(operationId);
-    client[operationId] = createMethod(transport.value, operation, definition, options);
+    client[operationId] = createMethod(transport, operation, definition, options);
     if (definition.kind === "collection") {
       const iterateOperationId = definition.iterateMethodName;
       expectedKeys.push(iterateOperationId);
       client[iterateOperationId] = createIteratePagesMethod(
-        transport.value,
+        transport,
         operation,
         definition,
         options,
@@ -355,7 +334,7 @@ export function createOneRosterRestClientFromRegistry<
       const collectOperationId = definition.collectMethodName;
       expectedKeys.push(collectOperationId);
       client[collectOperationId] = createCollectAllMethod(
-        transport.value,
+        transport,
         operation,
         definition,
         options,
@@ -388,7 +367,7 @@ function createIteratePagesMethod<
   TError,
   TDiagnostic extends OneRosterRestRegistryDiagnostic,
 >(
-  transport: OneRosterRestRegistryTransport<TOperation, TQuery, TError, TDiagnostic>,
+  transport: TransportService<TOperation, TQuery, TError, TDiagnostic>,
   operation: TOperation,
   definition: OneRosterRestCollectionDefinition<unknown, TDiagnostic, string, string | undefined>,
   options: OneRosterRestRegistryClientOptions<TOperation, TQuery, TError, TError, TDiagnostic>,
@@ -410,13 +389,15 @@ function createIteratePagesMethod<
       return;
     }
     const runtimeOptions = parsedOptions.value;
-    yield* transport.iteratePages({
-      operation,
-      parsePayload: definition.parser,
-      maxPages: runtimeOptions.maxPages,
-      ...(runtimeOptions.maxItems === undefined ? {} : { maxItems: runtimeOptions.maxItems }),
-      ...pathAndOptions(operation, args, runtimeOptions),
-    });
+    yield* iteratePages(
+      transport.pages({
+        operation,
+        parsePayload: definition.parser,
+        maxPages: runtimeOptions.maxPages,
+        ...(runtimeOptions.maxItems === undefined ? {} : { maxItems: runtimeOptions.maxItems }),
+        ...pathAndOptions(operation, args, runtimeOptions),
+      }),
+    );
   };
 }
 
@@ -427,7 +408,7 @@ function createMethod<
   TConfigurationError extends TError,
   TDiagnostic extends OneRosterRestRegistryDiagnostic,
 >(
-  transport: OneRosterRestRegistryTransport<TOperation, TQuery, TError, TDiagnostic>,
+  transport: TransportService<TOperation, TQuery, TError, TDiagnostic>,
   operation: TOperation,
   definition: OneRosterRestRegistryDefinition<TDiagnostic>,
   options: OneRosterRestRegistryClientOptions<
@@ -438,40 +419,34 @@ function createMethod<
     TDiagnostic
   >,
 ): (...args: ReadonlyArray<unknown>) => Promise<Result<unknown, TError>> {
-  if (definition.kind === "collection") {
-    return async (...args) => {
-      const arityError = validateOptionalOptionsArity(operation, args, options);
-      if (arityError !== undefined) return err(arityError);
-      const methodOptions = readMethodOptions(operation, args, options.readRuntimeOptions);
-      if (methodOptions._tag === "err") return err(methodOptions.error);
-      return transport.requestPage({
-        operation,
-        parsePayload: definition.parser,
-        ...methodOptions.value,
-      });
-    };
+  if (definition.kind !== "collection" && definition.kind !== "singleton") {
+    return createMutationMethod(transport, operation, definition, options);
   }
-  if (definition.kind === "singleton") {
-    return async (...args) => {
-      const arityError = validateOptionalOptionsArity(operation, args, options);
-      if (arityError !== undefined) return err(arityError);
-      const methodOptions = readMethodOptions(operation, args, options.readRuntimeOptions);
-      if (methodOptions._tag === "err") return err(methodOptions.error);
-      const response = await transport.request({
-        operation,
-        responseParser: definition.parser,
-        ...methodOptions.value,
-      });
-      if (response._tag === "err") return response;
-      if (response.value.data === undefined) {
-        return err(
-          options.singletonPayloadError(operation.operationId, options.singletonPayloadMessage),
-        );
-      }
-      return ok(response.value.data);
-    };
-  }
-  return createMutationMethod(transport, operation, definition, options);
+  return async (...args) => {
+    const arityError = validateOptionalOptionsArity(operation, args, options);
+    if (arityError !== undefined) return err(arityError);
+    const parsed = readMethodOptions(operation, args, options.readRuntimeOptions);
+    if (parsed._tag === "err") return parsed;
+    const input = { operation, ...parsed.value };
+    const program =
+      definition.kind === "collection"
+        ? transport.requestPage({ ...input, parsePayload: definition.parser })
+        : transport
+            .request({ ...input, responseParser: definition.parser })
+            .pipe(
+              Effect.flatMap((response) =>
+                response.data === undefined
+                  ? Effect.fail(
+                      options.singletonPayloadError(
+                        operation.operationId,
+                        options.singletonPayloadMessage,
+                      ),
+                    )
+                  : Effect.succeed(response.data),
+              ),
+            );
+    return runOperation(program, input.signal, operation.operationId, transport.cancel);
+  };
 }
 
 function createMutationMethod<
@@ -481,7 +456,7 @@ function createMutationMethod<
   TConfigurationError extends TError,
   TDiagnostic extends OneRosterRestRegistryDiagnostic,
 >(
-  transport: OneRosterRestRegistryTransport<TOperation, TQuery, TError, TDiagnostic>,
+  transport: TransportService<TOperation, TQuery, TError, TDiagnostic>,
   operation: TOperation,
   definition: OneRosterRestMutationDefinition<TDiagnostic>,
   options: OneRosterRestRegistryClientOptions<
@@ -503,19 +478,16 @@ function createMutationMethod<
     );
     if (parsedOptions._tag === "err") return err(parsedOptions.error);
 
+    const { signal } = parsedOptions.value;
+    const { operationId } = operation;
+    // Preserve argument diagnostics even when the caller has already cancelled the request.
     let body: unknown;
-    let responseParser: OneRosterRestEnvelopeParser<unknown, TDiagnostic> | undefined;
     if (definition.kind !== "delete") {
       const payload = definition.createPayload(args[pathLength]);
-      if (payload._tag === "err") {
+      if (payload._tag === "err")
         return err(
-          options.writePayloadError(
-            operation.operationId,
-            payload.error,
-            options.writePayloadMessage,
-          ),
+          options.writePayloadError(operationId, payload.error, options.writePayloadMessage),
         );
-      }
       body = payload.value;
       if (definition.kind === "put") {
         const sourcedId = args[0];
@@ -525,7 +497,7 @@ function createMutationMethod<
         ) {
           return err(
             options.writePayloadError(
-              operation.operationId,
+              operationId,
               [
                 options.createSourcedIdDiagnostic(
                   "The path sourcedId must match the write entity sourcedId.",
@@ -535,11 +507,20 @@ function createMutationMethod<
             ),
           );
         }
-      } else {
-        responseParser = definition.responseParser;
       }
     }
-    return mutation(transport, operation, args, body, responseParser, parsedOptions.value.signal);
+    const program = transport
+      .request({
+        operation,
+        pathParameters: pathParameters(operation, args),
+        ...(body === undefined ? {} : { body }),
+        ...(definition.kind === "post" && definition.responseParser !== undefined
+          ? { responseParser: definition.responseParser }
+          : {}),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      .pipe(Effect.map((response) => ({ operationId, status: response.status })));
+    return runOperation(program, signal, operationId, transport.cancel);
   };
 }
 
@@ -562,7 +543,7 @@ function createCollectAllMethod<
   TError,
   TDiagnostic extends OneRosterRestRegistryDiagnostic,
 >(
-  transport: OneRosterRestRegistryTransport<TOperation, TQuery, TError, TDiagnostic>,
+  transport: TransportService<TOperation, TQuery, TError, TDiagnostic>,
   operation: TOperation,
   definition: OneRosterRestCollectionDefinition<unknown, TDiagnostic, string, string | undefined>,
   options: OneRosterRestRegistryClientOptions<TOperation, TQuery, TError, TError, TDiagnostic>,
@@ -576,38 +557,19 @@ function createCollectAllMethod<
     );
     if (parsedOptions._tag === "err") return err(parsedOptions.error);
     const runtimeOptions = parsedOptions.value;
-    return transport.collectAll({
-      operation,
-      parsePayload: definition.parser,
-      maxPages: runtimeOptions.maxPages,
-      maxItems: runtimeOptions.maxItems,
-      ...pathAndOptions(operation, args, runtimeOptions),
-    });
+    return runOperation(
+      transport.collectAll({
+        operation,
+        parsePayload: definition.parser,
+        maxPages: runtimeOptions.maxPages,
+        maxItems: runtimeOptions.maxItems,
+        ...pathAndOptions(operation, args, runtimeOptions),
+      }),
+      runtimeOptions.signal,
+      operation.operationId,
+      transport.cancel,
+    );
   };
-}
-
-async function mutation<
-  TOperation extends OneRosterRestOperation,
-  TQuery extends OneRosterRestQuery,
-  TError,
-  TDiagnostic extends OneRosterRestRegistryDiagnostic,
->(
-  transport: OneRosterRestRegistryTransport<TOperation, TQuery, TError, TDiagnostic>,
-  operation: TOperation,
-  values: ReadonlyArray<unknown>,
-  body: unknown,
-  responseParser: OneRosterRestEnvelopeParser<unknown, TDiagnostic> | undefined,
-  signal: OneRosterRestWriteOptions["signal"],
-): Promise<Result<{ readonly operationId: string; readonly status: number }, TError>> {
-  const response = await transport.request({
-    operation,
-    ...(body === undefined ? {} : { body }),
-    ...(responseParser === undefined ? {} : { responseParser }),
-    pathParameters: pathParameters(operation, values),
-    ...(signal === undefined ? {} : { signal }),
-  });
-  if (response._tag === "err") return response;
-  return ok({ operationId: operation.operationId, status: response.value.status });
 }
 
 function pathAndOptions<TQuery extends OneRosterRestQuery>(

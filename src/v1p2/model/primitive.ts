@@ -1,9 +1,8 @@
+import * as Schema from "effect/Schema";
 import { err, ok, type Result } from "../../result.js";
 import {
   createOneRosterV1p2PayloadDiagnostic,
-  oneRosterV1p2IndexPath,
   type OneRosterV1p2PayloadDiagnostic,
-  type OneRosterV1p2PayloadParser,
 } from "./json-value.js";
 
 /** A parsed OneRoster sourced identifier. */
@@ -28,6 +27,16 @@ export type OneRosterV1p2LifecycleStatus = "active" | "tobedeleted";
 
 type Diagnostics = ReadonlyArray<OneRosterV1p2PayloadDiagnostic>;
 
+const isNonEmptyText = Schema.is(Schema.NonEmptyString);
+const isFiniteNumber = Schema.is(Schema.Finite);
+const isDateText = Schema.is(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/)));
+const isUtcText = Schema.is(
+  Schema.String.check(
+    Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00)$/),
+  ),
+);
+const isExtensionText = Schema.is(Schema.String.check(Schema.isPattern(/^ext:[a-zA-Z0-9._-]+$/)));
+
 function invalid(
   code: "payload.invalid_type" | "payload.invalid_value" | "payload.invalid_format",
   path: string,
@@ -41,13 +50,11 @@ export function parseOneRosterV1p2StringAt(
   input: unknown,
   path: string,
 ): Result<string, Diagnostics> {
+  if (isNonEmptyText(input)) return ok(input);
   if (typeof input !== "string") {
     return invalid("payload.invalid_type", path, "Expected a string.");
   }
-  if (input.length === 0) {
-    return invalid("payload.invalid_value", path, "Expected a non-empty string.");
-  }
-  return ok(input);
+  return invalid("payload.invalid_value", path, "Expected a non-empty string.");
 }
 
 /** Parse a sourced identifier at a nested JSON path. */
@@ -107,7 +114,7 @@ export function parseOneRosterV1p2DateAt(
   if (parsed._tag === "err") {
     return parsed;
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(parsed.value)) {
+  if (!isDateText(parsed.value)) {
     return invalid("payload.invalid_format", path, "Expected an ISO calendar date.");
   }
   const date = new Date(`${parsed.value}T00:00:00.000Z`);
@@ -133,7 +140,7 @@ export function parseOneRosterV1p2DateTimeAt(
   if (parsed._tag === "err") {
     return parsed;
   }
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|\+00:00)$/.test(parsed.value)) {
+  if (!isUtcText(parsed.value)) {
     return invalid(
       "payload.invalid_format",
       path,
@@ -161,33 +168,9 @@ export function parseOneRosterV1p2NumberAt(
   input: unknown,
   path: string,
 ): Result<number, Diagnostics> {
-  return typeof input === "number" && Number.isFinite(input)
+  return isFiniteNumber(input)
     ? ok(input)
     : invalid("payload.invalid_type", path, "Expected a finite number.");
-}
-
-/** Parse a repeated value with a minimum cardinality. */
-export function parseOneRosterV1p2ArrayAt<TValue>(
-  input: unknown,
-  path: string,
-  parser: OneRosterV1p2PayloadParser<TValue>,
-  minimumLength = 0,
-): Result<ReadonlyArray<TValue>, Diagnostics> {
-  if (!Array.isArray(input)) {
-    return invalid("payload.invalid_type", path, "Expected an array.");
-  }
-  if (input.length < minimumLength) {
-    return invalid("payload.invalid_value", path, "The array has too few items.");
-  }
-  const values: Array<TValue> = [];
-  for (const [index, value] of input.entries()) {
-    const parsed = parser(value, oneRosterV1p2IndexPath(path, index));
-    if (parsed._tag === "err") {
-      return parsed;
-    }
-    values.push(parsed.value);
-  }
-  return ok(values);
 }
 
 /** Parse a closed vocabulary token. */
@@ -220,7 +203,7 @@ export function parseOneRosterV1p2KnownOrExtensionTokenAt<TToken extends string>
   if (token !== undefined) {
     return ok(token);
   }
-  if (!/^ext:[a-zA-Z0-9._-]+$/.test(parsed.value)) {
+  if (!isExtensionText(parsed.value)) {
     return invalid(
       "payload.invalid_value",
       path,
@@ -247,12 +230,4 @@ export function parseOneRosterV1p2BooleanTokenAt(
 ): Result<"true" | "false", Diagnostics> {
   const parsed = parseOneRosterV1p2FixedTokenAt(input, path, ["true", "false"] as const);
   return parsed;
-}
-
-/** Parse a string property that is required to be present. */
-export function parseOneRosterV1p2StringPropertyAt(
-  input: unknown,
-  path: string,
-): Result<string, Diagnostics> {
-  return parseOneRosterV1p2StringAt(input, path);
 }

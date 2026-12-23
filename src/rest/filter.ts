@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { fieldPath } from "./query-schema.js";
 import { err, ok, type Result } from "../result.js";
 
 /** Operators supported by the shared OneRoster REST filter grammar. */
@@ -183,7 +185,7 @@ export function parseOneRosterRestFilterInput<
   const left = parseClause(input["left"], "$.filter.left", grammar);
   if (left._tag === "err") return left;
   const join = input["join"];
-  if (join !== "AND" && join !== "OR") {
+  if (!isJoin(join)) {
     return err([createFilterDiagnostic(grammar, "invalid_combination", "$.filter.join")]);
   }
   const right = parseClause(input["right"], "$.filter.right", grammar);
@@ -207,7 +209,7 @@ export function parseOneRosterRestFilterExpression<
     const right = parseExpressionClause(combined, 5, "$.filter.right", grammar);
     if (right._tag === "err") return right;
     const join = combined[4];
-    if (join !== "AND" && join !== "OR") {
+    if (!isJoin(join)) {
       return err([createFilterDiagnostic(grammar, "invalid_combination", "$.filter.join")]);
     }
     return ok(grammar.createCombination(left.value, join, right.value));
@@ -243,7 +245,7 @@ function parseClause<
     return err([createFilterDiagnostic(grammar, "invalid_clause", path)]);
   }
   const field = input["field"];
-  if (typeof field !== "string" || !isSafeField(field)) {
+  if (!isSafeField(field)) {
     return err([createFilterDiagnostic(grammar, "invalid_field", `${path}.field`)]);
   }
   const operator = input["operator"];
@@ -322,29 +324,10 @@ function serializeClause(clause: OneRosterRestFilterClause): string {
   return `${clause.field}${clause.operator}'${String(clause.value).replaceAll("'", "''")}'`;
 }
 
-function isOperator(input: unknown): input is OneRosterRestFilterOperator {
-  return (
-    input === "=" ||
-    input === "!=" ||
-    input === ">" ||
-    input === ">=" ||
-    input === "<" ||
-    input === "<=" ||
-    input === "~"
-  );
-}
-
-function isValue(input: unknown): input is OneRosterRestFilterValue {
-  return (
-    typeof input === "string" ||
-    typeof input === "boolean" ||
-    (typeof input === "number" && Number.isFinite(input))
-  );
-}
-
-function isSafeField(input: string): boolean {
-  return /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(input);
-}
+const isOperator = Schema.is(Schema.Literals(["=", "!=", ">", ">=", "<", "<=", "~"]));
+const isValue = Schema.is(Schema.Union([Schema.String, Schema.Boolean, Schema.Finite]));
+const isJoin = Schema.is(Schema.Literals(["AND", "OR"]));
+const isSafeField = Schema.is(fieldPath);
 
 function isRecord(input: unknown): input is Readonly<Record<string, unknown>> {
   return input !== null && typeof input === "object" && !Array.isArray(input);

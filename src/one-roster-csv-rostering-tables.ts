@@ -1,33 +1,25 @@
+import type { RosteringPackageRecords } from "./one-roster-csv-rostering-types.js";
 import type { OneRosterCsvPackage } from "./one-roster-csv-package.js";
 import type { OneRosterManifest } from "./one-roster-csv-manifest.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import {
   defineProfileTables,
-  defineOneRosterCsvRecordSerializer,
+  tableCodec,
   iterateProfileTableRecords,
   type OneRosterCsvRecordSet,
   type OneRosterCsvRecordTableDefinition,
 } from "./one-roster-csv-record-tables.js";
 import type { OneRosterCsvRecordBase } from "./one-roster-csv-record-types.js";
 import {
-  parseAcademicSessionRecord,
-  parseClassRecord,
-  parseCourseRecord,
-  parseDemographicsRecord,
-  parseEnrollmentRecord,
-  parseOrgRecord,
-  parseRoleRecord,
-  parseUserProfileRecord,
-  parseUserRecord,
-  serializeAcademicSessionRecord,
-  serializeClassRecord,
-  serializeCourseRecord,
-  serializeDemographicsRecord,
-  serializeEnrollmentRecord,
-  serializeOrgRecord,
-  serializeRoleRecord,
-  serializeUserProfileRecord,
-  serializeUserRecord,
+  academicSessionCodec,
+  classCodec,
+  courseCodec,
+  demographicsCodec,
+  enrollmentCodec,
+  orgCodec,
+  roleCodec,
+  userProfileCodec,
+  userCodec,
 } from "./one-roster-csv-rostering-record-engine.js";
 import {
   academicSessionHeaders,
@@ -58,8 +50,6 @@ import type {
   OneRosterCsvPackageWriteDiagnostic,
   OneRosterCsvWritableDataTable,
 } from "./one-roster-csv-package-writer.js";
-
-export type RosteringPackageRecords = Omit<OneRosterCsvRosteringPackage, "rawPackage" | "manifest">;
 
 export type RosteringRecordSet<TRecord extends OneRosterCsvRosteringRecordBase> =
   OneRosterCsvRecordSet<
@@ -95,72 +85,63 @@ const rosteringProfileTables = defineProfileTables<
     headers: academicSessionHeaders,
     getRecords: (packageValue) => packageValue.academicSessions,
     getIndex: (indexes) => indexes.academicSessionsBySourcedId,
-    parse: parseAcademicSessionRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeAcademicSessionRecord),
+    ...tableCodec(academicSessionCodec),
   },
   orgs: {
     fileName: "orgs.csv",
     headers: orgHeaders,
     getRecords: (packageValue) => packageValue.orgs,
     getIndex: (indexes) => indexes.orgsBySourcedId,
-    parse: parseOrgRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeOrgRecord),
+    ...tableCodec(orgCodec),
   },
   courses: {
     fileName: "courses.csv",
     headers: courseHeaders,
     getRecords: (packageValue) => packageValue.courses,
     getIndex: (indexes) => indexes.coursesBySourcedId,
-    parse: parseCourseRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeCourseRecord),
+    ...tableCodec(courseCodec),
   },
   classes: {
     fileName: "classes.csv",
     headers: classHeaders,
     getRecords: (packageValue) => packageValue.classes,
     getIndex: (indexes) => indexes.classesBySourcedId,
-    parse: parseClassRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeClassRecord),
+    ...tableCodec(classCodec),
   },
   users: {
     fileName: "users.csv",
     headers: userHeaders,
     getRecords: (packageValue) => packageValue.users,
     getIndex: (indexes) => indexes.usersBySourcedId,
-    parse: parseUserRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeUserRecord),
+    ...tableCodec(userCodec),
   },
   roles: {
     fileName: "roles.csv",
     headers: roleHeaders,
     getRecords: (packageValue) => packageValue.roles,
     getIndex: (indexes) => indexes.rolesBySourcedId,
-    parse: parseRoleRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeRoleRecord),
+    ...tableCodec(roleCodec),
   },
   enrollments: {
     fileName: "enrollments.csv",
     headers: enrollmentHeaders,
     getRecords: (packageValue) => packageValue.enrollments,
     getIndex: (indexes) => indexes.enrollmentsBySourcedId,
-    parse: parseEnrollmentRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeEnrollmentRecord),
+    ...tableCodec(enrollmentCodec),
   },
   demographics: {
     fileName: "demographics.csv",
     headers: demographicsHeaders,
     getRecords: (packageValue) => packageValue.demographics,
     getIndex: (indexes) => indexes.demographicsBySourcedId,
-    parse: parseDemographicsRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeDemographicsRecord),
+    ...tableCodec(demographicsCodec),
   },
   userProfiles: {
     fileName: "userProfiles.csv",
     headers: userProfileHeaders,
     getRecords: (packageValue) => packageValue.userProfiles,
     getIndex: (indexes) => indexes.userProfilesBySourcedId,
-    parse: parseUserProfileRecord,
-    serialize: defineOneRosterCsvRecordSerializer(serializeUserProfileRecord),
+    ...tableCodec(userProfileCodec),
   },
 });
 
@@ -210,12 +191,7 @@ export function assembleOneRosterCsvRosteringPackage(
 }
 
 /** Build sourcedId lookup indexes for every registered rostering table. */
-export function buildRosteringReferenceIndexes(
-  packageValue: OneRosterCsvRosteringPackage,
-  diagnostics: OneRosterCsvPackageDiagnostic[],
-): OneRosterCsvRosteringReferenceIndexes {
-  return rosteringProfileTables.buildReferenceIndexes(packageValue, diagnostics);
-}
+export const buildRosteringReferenceIndexes = rosteringProfileTables.buildReferenceIndexes;
 
 /** Write every registered rostering table into package-ready CSV tables. */
 export function writeRosteringPackageTables(
@@ -236,3 +212,9 @@ export function iterateRosteringPackageTables(
 }
 
 export type { OneRosterManifest };
+
+/** Prepare rostering rows for incremental encoding. */
+export const planRosteringTables = rosteringProfileTables.planPackageTables;
+
+/** Create independent table storage for streamed validation. */
+export const openRosteringTables = rosteringProfileTables.openTables;

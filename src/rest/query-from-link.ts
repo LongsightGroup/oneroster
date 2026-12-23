@@ -1,3 +1,4 @@
+import { isPositiveBound, isNonNegativeBound } from "./query-schema.js";
 import { err, type Result } from "../result.js";
 import type { OneRosterRestQuery } from "./transport.js";
 
@@ -27,7 +28,7 @@ export function parseOneRosterRestQueryFromLink<TQuery extends OneRosterRestQuer
 
   const offsetText = url.searchParams.get("offset");
   const offset = offsetText === null ? input.fallbackOffset : Number(offsetText);
-  if (!Number.isSafeInteger(offset) || offset < 0) {
+  if (!isNonNegativeBound(offset)) {
     return err(input.paginationError(input.operationId));
   }
 
@@ -35,7 +36,7 @@ export function parseOneRosterRestQueryFromLink<TQuery extends OneRosterRestQuer
   if (input.withLinkLimit !== undefined) {
     const limitText = url.searchParams.get("limit");
     const limit = limitText === null ? input.current?.limit : Number(limitText);
-    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0)) {
+    if (limit !== undefined && !isPositiveBound(limit)) {
       return err(input.paginationError(input.operationId));
     }
     query = input.withLinkLimit(input.current, limit);

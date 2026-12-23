@@ -1,9 +1,8 @@
+import { runSyncResult } from "./effect-result.js";
+import { readPackageZip, readProfile } from "./one-roster-csv-read.js";
 import type { OneRosterCsvPackage, OneRosterCsvPackageOptions } from "./one-roster-csv-package.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
-import {
-  parseOneRosterCsvLayeredPackage,
-  parseOneRosterCsvLayeredZip,
-} from "./one-roster-csv-layered-package.js";
+import { parseOneRosterCsvLayeredPackage } from "./one-roster-csv-layered-package.js";
 import { parseGradebookPackageRecords } from "./one-roster-csv-gradebook-tables.js";
 import type { OneRosterCsvGradebookPackage } from "./one-roster-csv-gradebook-types.js";
 import type { Result } from "./result.js";
@@ -30,8 +29,8 @@ export function parseOneRosterCsvGradebookZip(
   bytes: Uint8Array,
   options: OneRosterCsvPackageOptions = {},
 ): Result<OneRosterCsvGradebookPackage, readonly OneRosterCsvPackageDiagnostic[]> {
-  return parseOneRosterCsvLayeredZip(bytes, options, (pkg, _rosteringPackage, diagnostics) =>
-    parseGradebookPackageRecords(pkg, diagnostics),
+  return runSyncResult(
+    readProfile(readPackageZip(bytes, options), parseOneRosterCsvGradebookPackage),
   );
 }
 

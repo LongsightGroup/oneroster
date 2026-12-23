@@ -1,33 +1,37 @@
-import type { OneRosterEnrollmentRelationshipIndexes } from "./one-roster-csv-enrollment-indexes.js";
-import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
-import type { OneRosterCsvFullPackage } from "./one-roster-csv-full.js";
-import type { OneRosterCsvGradebookReferenceIndexes } from "./one-roster-csv-gradebook-types.js";
-import { buildOneRosterCsvFullSemanticContext } from "./one-roster-csv-full-semantic-context.js";
-import { validateOneRosterCsvFullGradebookSemantics } from "./one-roster-csv-full-semantic-gradebook.js";
-import { validateOneRosterCsvFullResourcesSemantics } from "./one-roster-csv-full-semantic-resources.js";
-import { validateOneRosterCsvFullRosteringSemantics } from "./one-roster-csv-full-semantic-rostering.js";
-import type { OneRosterCsvReferenceValidationMode } from "./one-roster-csv-record-reference-validation.js";
-import type { OneRosterCsvResourcesReferenceIndexes } from "./one-roster-csv-resources-types.js";
-import type { OneRosterCsvRosteringReferenceIndexes } from "./one-roster-csv-rostering-types.js";
+import * as Effect from "effect/Effect";
+import {
+  packageDiagnostic,
+  type OneRosterCsvPackageDiagnostic,
+} from "./one-roster-csv-package-diagnostic.js";
+import {
+  buildOneRosterCsvFullSemanticContext,
+  type OneRosterCsvFullSemanticValidationInput,
+} from "./one-roster-csv-full-semantic-context.js";
+import { gradebookSemanticRules } from "./one-roster-csv-full-semantic-gradebook.js";
+import { resourcesSemanticRules } from "./one-roster-csv-full-semantic-resources.js";
+import { rosteringSemanticRules } from "./one-roster-csv-full-semantic-rostering.js";
 
-/** Inputs required to run semantic checks across a fully typed OneRoster CSV package. */
-export type OneRosterCsvFullSemanticValidationInput = {
-  readonly packageValue: OneRosterCsvFullPackage;
-  readonly rosteringIndexes: OneRosterCsvRosteringReferenceIndexes;
-  readonly gradebookIndexes: OneRosterCsvGradebookReferenceIndexes;
-  readonly resourcesIndexes: OneRosterCsvResourcesReferenceIndexes;
-  readonly enrollmentIndexes: OneRosterEnrollmentRelationshipIndexes;
-  readonly diagnostics: OneRosterCsvPackageDiagnostic[];
-  readonly referenceMode: OneRosterCsvReferenceValidationMode;
-};
+/** Semantic checks shared by complete and streamed packages. */
+export const semanticRules = [
+  ...rosteringSemanticRules,
+  ...gradebookSemanticRules,
+  ...resourcesSemanticRules,
+];
 
-/** Validate semantic constraints that require already typed records and lookup indexes. */
+/** Accumulate every rule failure in profile, rule and row order. */
 export function validateOneRosterCsvFullSemanticRules(
   input: OneRosterCsvFullSemanticValidationInput,
-): void {
-  const context = buildOneRosterCsvFullSemanticContext(input);
-
-  validateOneRosterCsvFullRosteringSemantics(context);
-  validateOneRosterCsvFullGradebookSemantics(context);
-  validateOneRosterCsvFullResourcesSemantics(context);
+): Effect.Effect<void, readonly OneRosterCsvPackageDiagnostic[]> {
+  return Effect.suspend(() => {
+    const context = buildOneRosterCsvFullSemanticContext(input);
+    // Keep row iteration local to each rule, even for very large tables.
+    return Effect.validate(
+      semanticRules,
+      (rule) => {
+        const diagnostics = Array.from(rule.validate(context), packageDiagnostic);
+        return diagnostics.length === 0 ? Effect.void : Effect.fail(diagnostics);
+      },
+      { discard: true },
+    ).pipe(Effect.mapError((groups) => groups.flat()));
+  });
 }

@@ -7,6 +7,8 @@ export {
 } from "./one-roster-csv-version.js";
 
 export { parseCsv, parseCsvBytes } from "./csv.js";
+export { streamCsvRows, type CsvSource } from "./csv-stream.js";
+export { streamOneRosterCsvRecords } from "./one-roster-csv-stream.js";
 export type {
   CsvDocument,
   CsvParseDiagnostic,
@@ -156,7 +158,11 @@ export type {
   OneRosterCsvResourcesValidationOptions,
   OneRosterCsvValidatedResourcesPackage,
 } from "./one-roster-csv-resources-validation.js";
-export { parseOneRosterCsvFullPackage, parseOneRosterCsvFullZip } from "./one-roster-csv-full.js";
+export {
+  parseOneRosterCsvFullPackage,
+  parseOneRosterCsvFullZip,
+  parseOneRosterCsvFullZipStream,
+} from "./one-roster-csv-full.js";
 export {
   writeOneRosterCsvFullPackageEntriesFromRecords,
   writeOneRosterCsvFullPackageZipFromRecords,
@@ -166,6 +172,8 @@ export {
   parseAndValidateOneRosterCsvFullEntries,
   parseAndValidateOneRosterCsvFullFiles,
   parseAndValidateOneRosterCsvFullZip,
+  parseAndValidateOneRosterCsvFullZipStream,
+  streamOneRosterCsvFullZipDiagnostics,
   validateOneRosterCsvFullPackage,
 } from "./one-roster-csv-full-validation.js";
 export { summarizeOneRosterCsvFullPackage } from "./one-roster-csv-full-summary.js";
@@ -262,6 +270,12 @@ export type {
 } from "./one-roster-csv-rostering-validation.js";
 export { err, ok } from "./result.js";
 export type { Result } from "./result.js";
+export { streamZipEntries, type ZipSource } from "./zip-stream.js";
+export {
+  parseOneRosterCsvZipStream,
+  streamOneRosterCsvZip,
+  type OneRosterCsvPackagePart,
+} from "./one-roster-csv-zip-stream.js";
 export { defaultZipReadLimits, readZipEntries } from "./zip.js";
 
 /**
@@ -306,3 +320,22 @@ export type OneRosterDiagnostic = {
   readonly rowNumber?: number;
   readonly field?: string;
 };
+
+export {
+  writeOneRosterCsvPackageZipFromEntriesStream,
+  writeOneRosterCsvPackageZipFromFilesStream,
+  type OneRosterCsvZipOutput,
+} from "./zip-write-stream.js";
+export {
+  writeOneRosterCsvFullPackageZipFromRecordsStream,
+  writeOneRosterCsvFullZipStream,
+  writeOneRosterCsvGradebookZipStream,
+  writeOneRosterCsvPackageZipStream,
+  writeOneRosterCsvResourcesZipStream,
+  writeOneRosterCsvRosteringZipStream,
+} from "./one-roster-csv-export-stream.js";
+export {
+  writeOneRosterCsvFullPackageZipFromRecordStreams,
+  type OneRosterCsvRecordCursor,
+  type OneRosterCsvRecordStreams,
+} from "./one-roster-csv-record-input.js";

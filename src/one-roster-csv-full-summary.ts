@@ -4,12 +4,12 @@ import {
   type OneRosterRecordStatus,
 } from "./one-roster-csv-display.js";
 import type { OneRosterCsvValidatedFullPackage } from "./one-roster-csv-full-validation.js";
-import type { GradebookPackageRecords } from "./one-roster-csv-gradebook-tables.js";
+import type { GradebookPackageRecords } from "./one-roster-csv-gradebook-types.js";
 import { iterateGradebookPackageTables } from "./one-roster-csv-gradebook-tables.js";
 import type { OneRosterCsvRecordBase } from "./one-roster-csv-record-types.js";
-import type { ResourcesPackageRecords } from "./one-roster-csv-resources-tables.js";
+import type { ResourcesPackageRecords } from "./one-roster-csv-resources-types.js";
 import { iterateResourcesPackageTables } from "./one-roster-csv-resources-tables.js";
-import type { RosteringPackageRecords } from "./one-roster-csv-rostering-tables.js";
+import type { RosteringPackageRecords } from "./one-roster-csv-rostering-types.js";
 import { iterateRosteringPackageTables } from "./one-roster-csv-rostering-tables.js";
 
 /** Counts for active and inactive typed OneRoster CSV records. */

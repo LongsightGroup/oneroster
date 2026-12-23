@@ -1,15 +1,17 @@
+import { collectOneRosterCsvRosteringValidation } from "./one-roster-csv-rostering-references.js";
+import * as Effect from "effect/Effect";
+import type { ReferenceIndexBuild } from "./one-roster-csv-record-tables.js";
+import {
+  buildProfileReferenceValidationContextBase,
+  type OneRosterCsvProfileReferenceValidationContextBase,
+} from "./one-roster-csv-profile-reference-context.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import type {
   OneRosterCsvReferenceRule,
-  OneRosterCsvReferenceValidationContext,
-  OneRosterCsvReferenceValidationMode,
   OneRosterCsvReferenceValidationOptions,
 } from "./one-roster-csv-record-reference-validation.js";
 import { validateOneRosterCsvReferences } from "./one-roster-csv-record-reference-validation.js";
-import {
-  collectOneRosterCsvRosteringValidation,
-  type OneRosterCsvRosteringValidationState,
-} from "./one-roster-csv-rostering-validation.js";
+import { type OneRosterCsvRosteringValidationState } from "./one-roster-csv-rostering-validation.js";
 import type { OneRosterCsvRosteringPackage } from "./one-roster-csv-rostering-types.js";
 
 export type { OneRosterCsvReferenceValidationOptions } from "./one-roster-csv-record-reference-validation.js";
@@ -27,51 +29,42 @@ export type OneRosterCsvProfileValidationState<TIndexes> = {
   readonly diagnostics: readonly OneRosterCsvPackageDiagnostic[];
 };
 
-/** Collect rostering validation, profile indexes, and profile reference diagnostics. */
-export function collectProfileReferenceValidation<
-  TPackage,
-  TContext extends OneRosterCsvReferenceValidationContext<TPackage>,
+/** Reuse the full package's rostering indexes or validate rostering for a standalone profile. */
+export function createProfileReferenceValidator<
+  TPackage extends { readonly rosteringPackage: OneRosterCsvRosteringPackage },
   TIndexes,
->(input: {
-  readonly rosteringPackage: OneRosterCsvRosteringPackage;
-  readonly packageValue: TPackage;
-  readonly options?: OneRosterCsvReferenceValidationOptions;
-  readonly rosteringValidation?: OneRosterCsvRosteringValidationState | undefined;
-  readonly buildIndexes: (
+>(config: {
+  readonly buildIndexes: (packageValue: TPackage) => ReferenceIndexBuild<TIndexes>;
+  readonly rules: readonly OneRosterCsvReferenceRule<
+    OneRosterCsvProfileReferenceValidationContextBase<TPackage, TIndexes>
+  >[];
+}) {
+  return (
     packageValue: TPackage,
-    diagnostics: OneRosterCsvPackageDiagnostic[],
-  ) => TIndexes;
-  readonly buildContext: (state: {
-    readonly packageValue: TPackage;
-    readonly rosteringValidation: OneRosterCsvRosteringValidationState;
-    readonly indexes: TIndexes;
-    readonly diagnostics: OneRosterCsvPackageDiagnostic[];
-    readonly referenceMode: OneRosterCsvReferenceValidationMode;
-  }) => TContext;
-  readonly rules: readonly OneRosterCsvReferenceRule<TContext>[];
-}): OneRosterCsvProfileValidationState<TIndexes> {
-  const ownsRosteringValidation = input.rosteringValidation === undefined;
-  const rosteringValidation =
-    input.rosteringValidation ??
-    collectOneRosterCsvRosteringValidation(input.rosteringPackage, input.options ?? {});
-  const diagnostics: OneRosterCsvPackageDiagnostic[] = ownsRosteringValidation
-    ? [...rosteringValidation.diagnostics]
-    : [];
-  const indexes = input.buildIndexes(input.packageValue, diagnostics);
-  const referenceMode = input.options?.referenceMode ?? "bulkOnly";
-  const context = input.buildContext({
-    packageValue: input.packageValue,
-    rosteringValidation,
-    indexes,
-    diagnostics,
-    referenceMode,
-  });
-
-  validateOneRosterCsvReferences(input.rules, context);
-
-  return {
-    rosteringValidation,
-    indexes,
-    diagnostics,
-  };
+    options: OneRosterCsvProfileValidationCollectionOptions = {},
+  ): Effect.Effect<OneRosterCsvProfileValidationState<TIndexes>> =>
+    Effect.gen(function* () {
+      const { rosteringPackage } = packageValue;
+      const rosteringValidation =
+        options.rosteringValidation ??
+        (yield* collectOneRosterCsvRosteringValidation(rosteringPackage, options.referenceOptions));
+      const { indexes, diagnostics } = yield* config.buildIndexes(packageValue);
+      const context = buildProfileReferenceValidationContextBase(
+        packageValue,
+        rosteringPackage,
+        rosteringValidation.indexes,
+        indexes,
+        options.referenceOptions?.referenceMode ?? "bulkOnly",
+      );
+      const references = yield* validateOneRosterCsvReferences(config.rules, context);
+      return {
+        rosteringValidation,
+        indexes,
+        diagnostics: [
+          ...(options.rosteringValidation === undefined ? rosteringValidation.diagnostics : []),
+          ...diagnostics,
+          ...references,
+        ],
+      };
+    });
 }

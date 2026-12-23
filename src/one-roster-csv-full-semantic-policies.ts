@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import type { OneRosterCsvDataFileName } from "./one-roster-csv-file.js";
 import type {
   OneRosterLineItemLearningObjectiveIdRecord,
@@ -19,10 +20,10 @@ import { isExtensionVocabularyToken } from "./one-roster-csv-vocabulary.js";
 import type { OneRosterCsvFullSemanticContext } from "./one-roster-csv-full-semantic-context.js";
 import { userOrgKey } from "./one-roster-csv-full-semantic-context.js";
 import {
-  addSemanticDiagnostic,
+  type SemanticDiagnosticInput,
   shouldValidateSemanticRecord,
 } from "./one-roster-csv-full-semantic-diagnostic.js";
-import { runSemanticRowRules } from "./one-roster-csv-full-semantic-rules.js";
+import { checkSemanticRows } from "./one-roster-csv-full-semantic-rules.js";
 
 const caseUuidUrnPattern =
   /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
@@ -86,22 +87,9 @@ export function resourceRoleFromRole(role: OneRosterRole): OneRosterResourceRole
   }
 }
 
-/** Return true when a CASE learning objective identifier is a UUID URN. */
-export function isValidCaseLearningObjectiveUrn(learningObjectiveId: string): boolean {
-  return caseUuidUrnPattern.test(learningObjectiveId);
-}
-
-/** Return true when a score scale value uses {lhs:rhs} mapping syntax. */
-export function isValidScoreScaleMapping(value: string): boolean {
-  if (!value.startsWith("{") || !value.endsWith("}")) {
-    return false;
-  }
-
-  const inner = value.slice(1, -1);
-  const colonIndex = inner.indexOf(":");
-
-  return colonIndex > 0 && colonIndex === inner.lastIndexOf(":") && colonIndex < inner.length - 1;
-}
+const isValidCaseLearningObjectiveUrn = Schema.is(
+  Schema.String.check(Schema.isPattern(caseUuidUrnPattern)),
+);
 
 /** Return true when a line item has comparable min/max score bounds. */
 export function hasComparableScoreBounds(
@@ -119,33 +107,31 @@ export function hasInvalidScoreBounds(lineItem: OneRosterLineItemRecord): boolea
 }
 
 /** Validate CASE learning objective identifiers for a typed objective-id file. */
-export function validateCaseLearningObjectiveIdRecords(
+export function* validateCaseLearningObjectiveIdRecords(
   context: OneRosterCsvFullSemanticContext,
   records: ReadonlyArray<
     OneRosterLineItemLearningObjectiveIdRecord | OneRosterResultLearningObjectiveIdRecord
   >,
   fileName: "lineItemLearningObjectiveIds.csv" | "resultLearningObjectiveIds.csv",
-): void {
-  runSemanticRowRules(context, [
-    {
-      records,
-      when: (record) => record.source === "case",
-      satisfies: (record) => isValidCaseLearningObjectiveUrn(record.learningObjectiveId),
-      diagnostic: (record) => ({
-        code: "semantic.invalid_case_learning_objective_id",
-        message: "OneRoster CASE learning objective identifiers must be UUID URNs.",
-        fileName,
-        rowNumber: record.rowNumber,
-        field: "learningObjectiveId",
-        expected: "UUID URN",
-        actual: "invalid",
-      }),
-    },
-  ]);
+): Iterable<SemanticDiagnosticInput> {
+  yield* checkSemanticRows(context, {
+    records,
+    when: (record) => record.source === "case",
+    satisfies: (record) => isValidCaseLearningObjectiveUrn(record.learningObjectiveId),
+    diagnostic: (record) => ({
+      code: "semantic.invalid_case_learning_objective_id",
+      message: "OneRoster CASE learning objective identifiers must be UUID URNs.",
+      fileName,
+      rowNumber: record.rowNumber,
+      field: "learningObjectiveId",
+      expected: "UUID URN",
+      actual: "invalid",
+    }),
+  });
 }
 
 /** Validate that a user is enrolled in a class when enrollments.csv is present. */
-export function validateSemanticClassUserEnrollment(
+export function* validateSemanticClassUserEnrollment(
   context: OneRosterCsvFullSemanticContext,
   input: {
     readonly record: OneRosterCsvRecordBase;
@@ -159,7 +145,7 @@ export function validateSemanticClassUserEnrollment(
       | "semantic.user_resource_user_not_enrolled";
     readonly message: string;
   },
-): void {
+): Iterable<SemanticDiagnosticInput> {
   if (!context.isManifestFilePresent("enrollments.csv")) {
     return;
   }
@@ -176,7 +162,7 @@ export function validateSemanticClassUserEnrollment(
     return;
   }
 
-  addSemanticDiagnostic(context, {
+  yield {
     code: input.code,
     message: input.message,
     fileName: input.fileName,
@@ -184,11 +170,13 @@ export function validateSemanticClassUserEnrollment(
     field: input.field,
     expected: "enrollments.csv class/user membership",
     actual: "missing",
-  });
+  };
 }
 
 /** Report duplicate primary roles for the same user/org pair. */
-export function validateDuplicatePrimaryRoles(context: OneRosterCsvFullSemanticContext): void {
+export function* validateDuplicatePrimaryRoles(
+  context: OneRosterCsvFullSemanticContext,
+): Iterable<SemanticDiagnosticInput> {
   if (!context.isManifestFilePresent("roles.csv")) {
     return;
   }
@@ -206,7 +194,7 @@ export function validateDuplicatePrimaryRoles(context: OneRosterCsvFullSemanticC
         continue;
       }
 
-      addSemanticDiagnostic(context, {
+      yield {
         code: "semantic.multiple_primary_roles_for_user_org",
         message: "OneRoster permits only one primary role for each user/org pair.",
         fileName: "roles.csv",
@@ -214,7 +202,7 @@ export function validateDuplicatePrimaryRoles(context: OneRosterCsvFullSemanticC
         field: "roleType",
         expected: "one primary role per user/org",
         actual: "multiple primary roles",
-      });
+      };
     }
   }
 }

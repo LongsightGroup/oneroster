@@ -1,187 +1,102 @@
-import { packageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
-import { parseOneRosterDateTime, type OneRosterDateTime } from "./one-roster-csv-primitive.js";
+import { encodeResult } from "effect/SchemaParser";
+import * as Schema from "effect/Schema";
+import { cell, CellIssue, decodeFlatColumns } from "./one-roster-csv-record-cell-access.js";
+import { guidCell } from "./one-roster-csv-record-field-parsers.js";
+import { parseOneRosterDateTime, isDateTime } from "./one-roster-csv-primitive.js";
 import type {
   OneRosterCsvCommonRecordFields,
   OneRosterCsvRecordRowContext,
 } from "./one-roster-csv-record-context.js";
-import { readOneRosterCsvRecordCell } from "./one-roster-csv-record-cell-access.js";
-import { parseGuidField } from "./one-roster-csv-record-field-parsers.js";
-import type {
-  OneRosterCsvDeltaStatus,
-  OneRosterCsvRecordMetadata,
-  OneRosterCsvRowLifecycle,
-} from "./one-roster-csv-record-types.js";
+import type { OneRosterCsvRowLifecycle } from "./one-roster-csv-record-types.js";
 
-/** Parse common sourcedId, lifecycle, and metadata fields for a typed OneRoster row. */
+function blank(field: string) {
+  return cell(Schema.Literal(""), (value) =>
+    value === ""
+      ? value
+      : new CellIssue({
+          code: "row.field_forbidden_in_bulk",
+          message: `Bulk OneRoster CSV rows must leave ${field} blank.`,
+          expected: "blank",
+          actual: "present",
+        }),
+  );
+}
+
+function required(field: string, expected: string) {
+  return new CellIssue({
+    code: "row.field_required_in_delta",
+    message: `Delta OneRoster CSV rows must include ${field}.`,
+    expected,
+    actual: "empty",
+  });
+}
+
+const bulkSchema = Schema.Struct({
+  sourcedId: guidCell.required,
+  status: blank("status"),
+  dateLastModified: blank("dateLastModified"),
+});
+
+const statusSchema = Schema.Literals(["active", "tobedeleted"]);
+const isStatus = Schema.is(statusSchema);
+const deltaSchema = Schema.Struct({
+  sourcedId: guidCell.required,
+  status: cell(statusSchema, (value) => {
+    if (value === "") return required("status", "active|tobedeleted");
+    return isStatus(value)
+      ? value
+      : new CellIssue({
+          code: "row.invalid_enum",
+          message: "Delta OneRoster CSV status must be active or tobedeleted.",
+          expected: "active|tobedeleted",
+          actual: "invalid value",
+        });
+  }),
+  dateLastModified: cell(Schema.declare(isDateTime), (value) => {
+    if (value === "") return required("dateLastModified", "YYYY-MM-DDTHH:MM:SS.sssZ");
+    return (
+      parseOneRosterDateTime(value) ??
+      new CellIssue({
+        code: "row.invalid_datetime",
+        message: "OneRoster DateTime values must match YYYY-MM-DDTHH:MM:SS.sssZ.",
+        expected: "YYYY-MM-DDTHH:MM:SS.sssZ",
+        actual: "invalid value",
+      })
+    );
+  }),
+});
+
+const bulk = decodeFlatColumns(bulkSchema);
+const delta = decodeFlatColumns(deltaSchema);
+const encodeBulk = encodeResult(bulkSchema);
+const encodeDelta = encodeResult(deltaSchema);
+
+/** Encode lifecycle fields using the same manifest-specific schemas as the reader. */
+export function encodeCommonRecordFields({ sourcedId, lifecycle }: OneRosterCsvCommonRecordFields) {
+  return lifecycle.mode === "bulk"
+    ? encodeBulk({ sourcedId, status: "", dateLastModified: "" })
+    : encodeDelta({
+        sourcedId,
+        status: lifecycle.status,
+        dateLastModified: lifecycle.dateLastModified,
+      });
+}
+
+/** Decode the shared columns according to the manifest and preserve metadata verbatim. */
 export function parseCommonRecordFields(
   context: OneRosterCsvRecordRowContext,
 ): OneRosterCsvCommonRecordFields | undefined {
-  const diagnosticStart = context.diagnostics.length;
-  const sourcedId = parseGuidField(context, "sourcedId", "required");
-  const lifecycle = parseLifecycle(context);
-
-  if (
-    context.diagnostics.length > diagnosticStart ||
-    sourcedId === undefined ||
-    lifecycle === undefined
-  ) {
-    return undefined;
-  }
-
-  return {
-    rowNumber: context.row.rowNumber,
-    sourcedId,
-    lifecycle,
-    metadata: extractMetadata(context),
-  };
-}
-
-function parseLifecycle(
-  context: OneRosterCsvRecordRowContext,
-): OneRosterCsvRowLifecycle | undefined {
-  const status = readOneRosterCsvRecordCell(context, "status");
-  const dateLastModified = readOneRosterCsvRecordCell(context, "dateLastModified");
-
-  if (status === undefined || dateLastModified === undefined) {
-    return undefined;
-  }
-
-  if (context.table.manifestMode === "bulk") {
-    let valid = true;
-
-    if (status !== "") {
-      valid = false;
-      context.diagnostics.push(
-        packageDiagnostic({
-          code: "row.field_forbidden_in_bulk",
-          message: "Bulk OneRoster CSV rows must leave status blank.",
-          fileName: context.table.fileName,
-          rowNumber: context.row.rowNumber,
-          field: "status",
-          expected: "blank",
-          actual: "present",
-        }),
-      );
-    }
-
-    if (dateLastModified !== "") {
-      valid = false;
-      context.diagnostics.push(
-        packageDiagnostic({
-          code: "row.field_forbidden_in_bulk",
-          message: "Bulk OneRoster CSV rows must leave dateLastModified blank.",
-          fileName: context.table.fileName,
-          rowNumber: context.row.rowNumber,
-          field: "dateLastModified",
-          expected: "blank",
-          actual: "present",
-        }),
-      );
-    }
-
-    return valid ? { mode: "bulk" } : undefined;
-  }
-
-  const parsedStatus = parseDeltaStatus(context, status);
-  const parsedDateLastModified = parseDeltaDateLastModified(context, dateLastModified);
-
-  if (parsedStatus === undefined || parsedDateLastModified === undefined) {
-    return undefined;
-  }
-
-  return {
-    mode: "delta",
-    status: parsedStatus,
-    dateLastModified: parsedDateLastModified,
-  };
-}
-
-function parseDeltaStatus(
-  context: OneRosterCsvRecordRowContext,
-  value: string,
-): OneRosterCsvDeltaStatus | undefined {
-  if (value === "") {
-    context.diagnostics.push(
-      packageDiagnostic({
-        code: "row.field_required_in_delta",
-        message: "Delta OneRoster CSV rows must include status.",
-        fileName: context.table.fileName,
-        rowNumber: context.row.rowNumber,
-        field: "status",
-        expected: "active|tobedeleted",
-        actual: "empty",
-      }),
-    );
-    return undefined;
-  }
-
-  if (value === "active" || value === "tobedeleted") {
-    return value;
-  }
-
-  context.diagnostics.push(
-    packageDiagnostic({
-      code: "row.invalid_enum",
-      message: "Delta OneRoster CSV status must be active or tobedeleted.",
-      fileName: context.table.fileName,
-      rowNumber: context.row.rowNumber,
-      field: "status",
-      expected: "active|tobedeleted",
-      actual: "invalid value",
-    }),
-  );
-  return undefined;
-}
-
-function parseDeltaDateLastModified(
-  context: OneRosterCsvRecordRowContext,
-  value: string,
-): OneRosterDateTime | undefined {
-  if (value === "") {
-    context.diagnostics.push(
-      packageDiagnostic({
-        code: "row.field_required_in_delta",
-        message: "Delta OneRoster CSV rows must include dateLastModified.",
-        fileName: context.table.fileName,
-        rowNumber: context.row.rowNumber,
-        field: "dateLastModified",
-        expected: "YYYY-MM-DDTHH:MM:SS.sssZ",
-        actual: "empty",
-      }),
-    );
-    return undefined;
-  }
-
-  const dateTime = parseOneRosterDateTime(value);
-
-  if (dateTime !== undefined) {
-    return dateTime;
-  }
-
-  context.diagnostics.push(
-    packageDiagnostic({
-      code: "row.invalid_datetime",
-      message: "OneRoster DateTime values must match YYYY-MM-DDTHH:MM:SS.sssZ.",
-      fileName: context.table.fileName,
-      rowNumber: context.row.rowNumber,
-      field: "dateLastModified",
-      expected: "YYYY-MM-DDTHH:MM:SS.sssZ",
-      actual: "invalid value",
-    }),
-  );
-  return undefined;
-}
-
-function extractMetadata(context: OneRosterCsvRecordRowContext): OneRosterCsvRecordMetadata {
+  const { valuesByHeader, rowNumber } = context.row;
+  const decoded = context.table.manifestMode === "bulk" ? bulk(context) : delta(context);
+  if (decoded === undefined) return undefined;
+  const lifecycle: OneRosterCsvRowLifecycle =
+    decoded.status === ""
+      ? { mode: "bulk" }
+      : { mode: "delta", status: decoded.status, dateLastModified: decoded.dateLastModified };
   const metadata: Record<string, string> = {};
-
   for (const header of context.metadataHeaders) {
-    const value = context.row.valuesByHeader[header];
-
-    if (value !== undefined) {
-      metadata[header] = value;
-    }
+    const value = valuesByHeader[header];
+    if (value !== undefined) metadata[header] = value;
   }
-
-  return metadata;
+  return { rowNumber, sourcedId: decoded.sourcedId, lifecycle, metadata };
 }

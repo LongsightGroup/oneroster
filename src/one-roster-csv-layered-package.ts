@@ -1,8 +1,4 @@
-import {
-  parseOneRosterCsvZip,
-  type OneRosterCsvPackage,
-  type OneRosterCsvPackageOptions,
-} from "./one-roster-csv-package.js";
+import type { OneRosterCsvPackage } from "./one-roster-csv-package.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
 import {
   writeWritablePackageZip,
@@ -18,30 +14,12 @@ type LayeredProfileParser<TProfileRecords> = (
   packageValue: OneRosterCsvPackage,
   rosteringPackage: OneRosterCsvRosteringPackage | undefined,
   diagnostics: OneRosterCsvPackageDiagnostic[],
-) => TProfileRecords;
+) => TProfileRecords | undefined;
 
 type LayeredProfileWriter = (
   rosteringPackage: OneRosterCsvRosteringPackage,
   diagnostics: OneRosterCsvPackageWriteDiagnostic[],
 ) => readonly OneRosterCsvWritableDataTable[];
-
-/** Parse a OneRoster CSV ZIP archive into rostering records plus profile record layers. */
-export function parseOneRosterCsvLayeredZip<TProfileRecords>(
-  bytes: Uint8Array,
-  options: OneRosterCsvPackageOptions,
-  parseProfileRecords: LayeredProfileParser<TProfileRecords>,
-): Result<
-  { readonly rosteringPackage: OneRosterCsvRosteringPackage } & TProfileRecords,
-  readonly OneRosterCsvPackageDiagnostic[]
-> {
-  const packageResult = parseOneRosterCsvZip(bytes, options);
-
-  if (packageResult._tag === "err") {
-    return err(packageResult.error);
-  }
-
-  return parseOneRosterCsvLayeredPackage(packageResult.value, parseProfileRecords);
-}
 
 /** Parse a normalized CSV package into rostering records plus profile record layers. */
 export function parseOneRosterCsvLayeredPackage<TProfileRecords>(
@@ -55,7 +33,7 @@ export function parseOneRosterCsvLayeredPackage<TProfileRecords>(
   const rosteringPackage = assembleOneRosterCsvRosteringPackage(packageValue, diagnostics);
   const profileRecords = parseProfileRecords(packageValue, rosteringPackage, diagnostics);
 
-  if (rosteringPackage === undefined || diagnostics.length > 0) {
+  if (rosteringPackage === undefined || profileRecords === undefined || diagnostics.length > 0) {
     return err(diagnostics);
   }
 

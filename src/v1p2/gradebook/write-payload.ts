@@ -1,21 +1,23 @@
-import { err, ok, type Result } from "../../result.js";
-import type {
-  OneRosterV1p2PayloadDiagnostic,
-  OneRosterV1p2PayloadParser,
-} from "../model/json-value.js";
+import { payloadArray } from "../../rest/payload-schema.js";
+import * as Schema from "effect/Schema";
+import { field, payloadParser } from "../model/entity-schema.js";
+import { ok, type Result } from "../../result.js";
+import type { OneRosterV1p2PayloadDiagnostic } from "../model/json-value.js";
 import {
-  parseOneRosterV1p2Category,
   parseOneRosterV1p2LineItem,
   parseOneRosterV1p2Result,
-  parseOneRosterV1p2ScoreScale,
   type OneRosterV1p2Category,
   type OneRosterV1p2LineItem,
   type OneRosterV1p2Result,
   type OneRosterV1p2ScoreScale,
 } from "../model/gradebook.js";
-import type {
-  OneRosterV1p2CollectionPayload,
-  OneRosterV1p2SingletonPayload,
+import {
+  parseOneRosterV1p2CategorySingleton,
+  parseOneRosterV1p2LineItemSingleton,
+  parseOneRosterV1p2ResultSingleton,
+  parseOneRosterV1p2ScoreScaleSingleton,
+  type OneRosterV1p2CollectionPayload,
+  type OneRosterV1p2SingletonPayload,
 } from "../rest/payload.js";
 
 type Diagnostics = ReadonlyArray<OneRosterV1p2PayloadDiagnostic>;
@@ -24,94 +26,53 @@ type Diagnostics = ReadonlyArray<OneRosterV1p2PayloadDiagnostic>;
 export function createOneRosterV1p2CategoryWritePayload(
   input: unknown,
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Category, "category">, Diagnostics> {
-  return singletonPayload("category", input, parseOneRosterV1p2Category);
+  return parseOneRosterV1p2CategorySingleton({ category: input }, "$");
 }
 
 /** Build a validated line-item singleton write envelope without mutating the input. */
 export function createOneRosterV1p2LineItemWritePayload(
   input: unknown,
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2LineItem, "lineItem">, Diagnostics> {
-  return singletonPayload("lineItem", input, parseOneRosterV1p2LineItem);
+  return parseOneRosterV1p2LineItemSingleton({ lineItem: input }, "$");
 }
 
 /** Build a validated result singleton write envelope without mutating the input. */
 export function createOneRosterV1p2ResultWritePayload(
   input: unknown,
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2Result, "result">, Diagnostics> {
-  return singletonPayload("result", input, parseOneRosterV1p2Result);
+  return parseOneRosterV1p2ResultSingleton({ result: input }, "$");
 }
 
 /** Build a validated score-scale singleton write envelope without mutating the input. */
 export function createOneRosterV1p2ScoreScaleWritePayload(
   input: unknown,
 ): Result<OneRosterV1p2SingletonPayload<OneRosterV1p2ScoreScale, "scoreScale">, Diagnostics> {
-  return singletonPayload("scoreScale", input, parseOneRosterV1p2ScoreScale);
+  return parseOneRosterV1p2ScoreScaleSingleton({ scoreScale: input }, "$");
 }
 
 /** Build a non-empty validated line-item collection write envelope. */
 export function createOneRosterV1p2LineItemCollectionWritePayload(
   input: unknown,
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2LineItem, "lineItems">, Diagnostics> {
-  return collectionPayload("lineItems", input, parseOneRosterV1p2LineItem);
+  const result = decodeLineItems(input, "$");
+  return result._tag === "err" ? result : ok({ lineItems: result.value });
 }
 
 /** Build a non-empty validated result collection write envelope. */
 export function createOneRosterV1p2ResultCollectionWritePayload(
   input: unknown,
 ): Result<OneRosterV1p2CollectionPayload<OneRosterV1p2Result, "results">, Diagnostics> {
-  return collectionPayload("results", input, parseOneRosterV1p2Result);
+  const result = decodeResults(input, "$");
+  return result._tag === "err" ? result : ok({ results: result.value });
 }
 
-function singletonPayload<TEntity, TProperty extends string>(
-  property: TProperty,
-  input: unknown,
-  parser: (input: unknown) => Result<TEntity, Diagnostics>,
-): Result<OneRosterV1p2SingletonPayload<TEntity, TProperty>, Diagnostics> {
-  const parsed = parser(input);
-  if (parsed._tag === "err") return parsed;
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the envelope key is the validated literal supplied to this builder.
-  return ok({ [property]: parsed.value } as unknown as OneRosterV1p2SingletonPayload<
-    TEntity,
-    TProperty
-  >);
-}
-
-function collectionPayload<TEntity, TProperty extends string>(
-  property: TProperty,
-  input: unknown,
-  parser: OneRosterV1p2PayloadParser<TEntity>,
-): Result<OneRosterV1p2CollectionPayload<TEntity, TProperty>, Diagnostics> {
-  if (!Array.isArray(input))
-    return err([invalidType("$", "Expected a non-empty collection array.")]);
-  if (input.length === 0)
-    return err([invalidValue("$", "A Gradebook write collection cannot be empty.")]);
-  const values: Array<TEntity> = [];
-  for (const [index, value] of input.entries()) {
-    const parsed = parser(value, `$[${index}]`);
-    if (parsed._tag === "err") return parsed;
-    values.push(parsed.value);
-  }
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- SAFETY: the envelope key and every item were validated by the builder.
-  return ok({ [property]: values } as unknown as OneRosterV1p2CollectionPayload<
-    TEntity,
-    TProperty
-  >);
-}
-
-function invalidType(path: string, message: string): OneRosterV1p2PayloadDiagnostic {
-  return {
-    _tag: "OneRosterV1p2PayloadDiagnostic",
-    code: "payload.invalid_type",
-    path,
-    message,
-  };
-}
-
-function invalidValue(path: string, message: string): OneRosterV1p2PayloadDiagnostic {
-  return {
-    _tag: "OneRosterV1p2PayloadDiagnostic",
-    code: "payload.invalid_value",
-    path,
-    message,
-  };
-}
+const decodeLineItems = payloadParser(
+  payloadArray(field(parseOneRosterV1p2LineItem), "Expected a non-empty collection array.").check(
+    Schema.isNonEmpty({ message: "A Gradebook write collection cannot be empty." }),
+  ),
+);
+const decodeResults = payloadParser(
+  payloadArray(field(parseOneRosterV1p2Result), "Expected a non-empty collection array.").check(
+    Schema.isNonEmpty({ message: "A Gradebook write collection cannot be empty." }),
+  ),
+);

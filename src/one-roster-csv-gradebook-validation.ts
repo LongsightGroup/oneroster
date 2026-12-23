@@ -1,48 +1,24 @@
-import { parseOneRosterCsvGradebookZip } from "./one-roster-csv-gradebook.js";
+import { parseOneRosterCsvGradebookPackage } from "./one-roster-csv-gradebook.js";
 import type {
   OneRosterCsvGradebookPackage,
-  OneRosterCsvGradebookRecordBase,
   OneRosterCsvGradebookReferenceIndexes,
 } from "./one-roster-csv-gradebook-types.js";
-import {
-  buildGradebookReferenceIndexes,
-  categoriesRecordSet,
-  lineItemLearningObjectiveIdsRecordSet,
-  lineItemsRecordSet,
-  lineItemScoreScalesRecordSet,
-  resultLearningObjectiveIdsRecordSet,
-  resultsRecordSet,
-  resultScoreScalesRecordSet,
-  scoreScalesRecordSet,
-  type GradebookRecordSet,
-} from "./one-roster-csv-gradebook-tables.js";
 import type { OneRosterCsvPackageOptions } from "./one-roster-csv-package.js";
 import type { OneRosterCsvPackageDiagnostic } from "./one-roster-csv-package-diagnostic.js";
-import type { OneRosterCsvProfileReferenceValidationContextBase } from "./one-roster-csv-profile-reference-context.js";
 import {
   createProfilePackageValidator,
-  createProfileReferenceValidator,
   validatedRosteringPackage,
 } from "./one-roster-csv-profile-validator.js";
-import type { OneRosterCsvProfileValidationCollectionOptions } from "./one-roster-csv-profile-validation.js";
-import {
-  defineOneRosterCsvReferenceRule,
-  oneRosterCsvRecordSetTarget,
-  optionalOneRosterCsvReference,
-  type OneRosterCsvReferenceRule,
-  type OneRosterCsvReferenceTarget,
-  type OneRosterCsvReferenceValidationOptions,
-} from "./one-roster-csv-record-reference-validation.js";
-import { rosteringIndexTargets } from "./one-roster-csv-rostering-reference-targets.js";
 import type {
   OneRosterCsvRosteringValidationState,
   OneRosterCsvValidatedRosteringPackage,
 } from "./one-roster-csv-rostering-validation.js";
 import type { Result } from "./result.js";
+import { collectOneRosterCsvGradebookValidation } from "./one-roster-csv-gradebook-references.js";
+import type { OneRosterCsvReferenceValidationOptions } from "./one-roster-csv-reference-options.js";
 
 export type { OneRosterCsvGradebookReferenceIndexes } from "./one-roster-csv-gradebook-types.js";
-export type { OneRosterCsvProfileValidationCollectionOptions as OneRosterCsvGradebookValidationCollectionOptions } from "./one-roster-csv-profile-validation.js";
-export type { OneRosterCsvReferenceValidationOptions as OneRosterCsvGradebookValidationOptions } from "./one-roster-csv-profile-validation.js";
+export type { OneRosterCsvReferenceValidationOptions as OneRosterCsvGradebookValidationOptions } from "./one-roster-csv-reference-options.js";
 
 /** OneRoster CSV gradebook package that has passed duplicate and reference validation. */
 export type OneRosterCsvValidatedGradebookPackage = {
@@ -58,133 +34,13 @@ export type OneRosterCsvGradebookValidationState = {
   readonly diagnostics: readonly OneRosterCsvPackageDiagnostic[];
 };
 
-type GradebookReferenceValidationContext = OneRosterCsvProfileReferenceValidationContextBase<
-  OneRosterCsvGradebookPackage,
-  OneRosterCsvGradebookReferenceIndexes
->;
-
-type GradebookReferenceRule = OneRosterCsvReferenceRule<GradebookReferenceValidationContext>;
-
-function gradebookRecordSetTarget<TRecord extends OneRosterCsvGradebookRecordBase>(
-  recordSet: GradebookRecordSet<TRecord>,
-): OneRosterCsvReferenceTarget<GradebookReferenceValidationContext> {
-  return oneRosterCsvRecordSetTarget(recordSet, (context) => context.indexes);
-}
-
-const rosteringTargets = rosteringIndexTargets<GradebookReferenceValidationContext>();
-
-const GRADEBOOK_REFERENCE_RULES: readonly GradebookReferenceRule[] = [
-  defineOneRosterCsvReferenceRule({
-    source: lineItemsRecordSet,
-    field: "classSourcedId",
-    target: rosteringTargets.classes,
-    getReferenceValues: (record) => [record.classSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: lineItemsRecordSet,
-    field: "categorySourcedId",
-    target: gradebookRecordSetTarget(categoriesRecordSet),
-    getReferenceValues: (record) => [record.categorySourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: lineItemsRecordSet,
-    field: "academicSessionSourcedId",
-    target: rosteringTargets.academicSessions,
-    getReferenceValues: (record) => [record.academicSessionSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: lineItemsRecordSet,
-    field: "schoolSourcedId",
-    target: rosteringTargets.orgs,
-    getReferenceValues: (record) => [record.schoolSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: resultsRecordSet,
-    field: "lineItemSourcedId",
-    target: gradebookRecordSetTarget(lineItemsRecordSet),
-    getReferenceValues: (record) => [record.lineItemSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: resultsRecordSet,
-    field: "studentSourcedId",
-    target: rosteringTargets.users,
-    getReferenceValues: (record) => [record.studentSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: resultsRecordSet,
-    field: "classSourcedId",
-    target: rosteringTargets.classes,
-    getReferenceValues: (record) => optionalOneRosterCsvReference(record.classSourcedId),
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: scoreScalesRecordSet,
-    field: "orgSourcedId",
-    target: rosteringTargets.orgs,
-    getReferenceValues: (record) => [record.orgSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: scoreScalesRecordSet,
-    field: "courseSourcedId",
-    target: rosteringTargets.courses,
-    getReferenceValues: (record) => [record.courseSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: scoreScalesRecordSet,
-    field: "classSourcedId",
-    target: rosteringTargets.classes,
-    getReferenceValues: (record) => [record.classSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: lineItemLearningObjectiveIdsRecordSet,
-    field: "lineItemSourcedId",
-    target: gradebookRecordSetTarget(lineItemsRecordSet),
-    getReferenceValues: (record) => [record.lineItemSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: lineItemScoreScalesRecordSet,
-    field: "lineItemSourcedId",
-    target: gradebookRecordSetTarget(lineItemsRecordSet),
-    getReferenceValues: (record) => [record.lineItemSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: lineItemScoreScalesRecordSet,
-    field: "scoreScaleSourcedId",
-    target: gradebookRecordSetTarget(scoreScalesRecordSet),
-    getReferenceValues: (record) => [record.scoreScaleSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: resultLearningObjectiveIdsRecordSet,
-    field: "resultSourcedId",
-    target: gradebookRecordSetTarget(resultsRecordSet),
-    getReferenceValues: (record) => [record.resultSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: resultScoreScalesRecordSet,
-    field: "resultSourcedId",
-    target: gradebookRecordSetTarget(resultsRecordSet),
-    getReferenceValues: (record) => [record.resultSourcedId],
-  }),
-  defineOneRosterCsvReferenceRule({
-    source: resultScoreScalesRecordSet,
-    field: "scoreScaleSourcedId",
-    target: gradebookRecordSetTarget(scoreScalesRecordSet),
-    getReferenceValues: (record) => [record.scoreScaleSourcedId],
-  }),
-];
-
 const gradebookValidator = createProfilePackageValidator<
   OneRosterCsvGradebookPackage,
   OneRosterCsvGradebookReferenceIndexes,
   OneRosterCsvValidatedGradebookPackage
 >({
-  parseZip: parseOneRosterCsvGradebookZip,
-  collectValidation: createProfileReferenceValidator<
-    OneRosterCsvGradebookPackage,
-    OneRosterCsvGradebookReferenceIndexes
-  >({
-    buildIndexes: buildGradebookReferenceIndexes,
-    rules: GRADEBOOK_REFERENCE_RULES,
-  }),
+  parsePackage: parseOneRosterCsvGradebookPackage,
+  collectValidation: collectOneRosterCsvGradebookValidation,
   toValidatedPackage: (packageValue, validation) => ({
     gradebookPackage: packageValue,
     rosteringValidation: validatedRosteringPackage(
@@ -209,12 +65,4 @@ export function validateOneRosterCsvGradebookPackage(
   options: OneRosterCsvReferenceValidationOptions = {},
 ): Result<OneRosterCsvValidatedGradebookPackage, readonly OneRosterCsvPackageDiagnostic[]> {
   return gradebookValidator.validatePackage(packageValue, options);
-}
-
-/** Collect duplicate and reference validation diagnostics for typed gradebook records. */
-export function collectOneRosterCsvGradebookValidation(
-  packageValue: OneRosterCsvGradebookPackage,
-  options: OneRosterCsvProfileValidationCollectionOptions = {},
-): OneRosterCsvGradebookValidationState {
-  return gradebookValidator.collectValidation(packageValue, options);
 }

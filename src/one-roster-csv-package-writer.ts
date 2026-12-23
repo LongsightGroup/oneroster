@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import { fromResult, runSyncResult } from "./effect-result.js";
 import { zipSync } from "fflate";
 
 import {
@@ -38,6 +40,10 @@ export type OneRosterCsvWriteOptions = CsvWriteOptions;
 /** Stable OneRoster CSV package writer diagnostic code. */
 export type OneRosterCsvPackageWriteDiagnosticCode =
   | CsvWriteDiagnosticCode
+  | "write.record_source_failed"
+  | "write.empty_record_source"
+  | "write.undeclared_metadata"
+  | "write.invalid_record"
   | "write.invalid_metadata_header"
   | "write.missing_table"
   | "write.mixed_lifecycle_modes"
@@ -51,6 +57,7 @@ export type OneRosterCsvPackageWriteDiagnosticCode =
   | "write.zip_entry_nested_path"
   | "write.zip_entry_path_traversal"
   | "write.zip_unknown_file"
+  | "write.zip_source_failed"
   | "write.zip_failed";
 
 /** Expected OneRoster CSV package write failure with safe location context. */
@@ -207,36 +214,33 @@ export function writeOneRosterCsvPackageEntriesFromTables(
     return err(diagnostics);
   }
 
-  const entries: ZipEntry[] = [];
-  const manifest = writeCsvBytes(oneRosterManifestRows(input.fileModes, input.source), options);
+  return runSyncResult(
+    Effect.gen(function* () {
+      const manifest = yield* encodeEntry(
+        "manifest.csv",
+        oneRosterManifestRows(input.fileModes, input.source),
+        options,
+      );
+      const tables = oneRosterCsvDataFileNames
+        .map((name) => tableByFileName.get(name))
+        .filter((table) => table !== undefined);
+      const entries = yield* Effect.forEach(tables, (table) =>
+        encodeEntry(table.fileName, table.rows, options),
+      );
+      return [manifest, ...entries];
+    }),
+  );
+}
 
-  if (manifest._tag === "err") {
-    return err([packageWriteDiagnosticFromCsv(manifest.error, "manifest.csv")]);
-  }
-
-  entries.push({ path: "manifest.csv", bytes: manifest.value });
-
-  for (const fileName of oneRosterCsvDataFileNames) {
-    if (input.fileModes[fileName] === "absent") {
-      continue;
-    }
-
-    const table = tableByFileName.get(fileName);
-
-    if (table === undefined) {
-      continue;
-    }
-
-    const csv = writeCsvBytes(table.rows, options);
-
-    if (csv._tag === "err") {
-      return err([packageWriteDiagnosticFromCsv(csv.error, fileName)]);
-    }
-
-    entries.push({ path: fileName, bytes: csv.value });
-  }
-
-  return ok(entries);
+function encodeEntry(
+  path: OneRosterCsvFileName,
+  rows: ReadonlyArray<readonly string[]>,
+  options: OneRosterCsvWriteOptions,
+) {
+  return fromResult(writeCsvBytes(rows, options)).pipe(
+    Effect.mapError((error) => [packageWriteDiagnosticFromCsv(error, path)]),
+    Effect.map((bytes) => ({ path, bytes })),
+  );
 }
 
 /** Write root-level package entries into a ZIP archive. */
@@ -249,16 +253,17 @@ export function writeZipEntries(
     files[entry.path] = entry.bytes;
   }
 
-  try {
-    return ok(zipSync(files));
-  } catch {
-    return err([
-      packageWriteDiagnostic({
-        code: "write.zip_failed",
-        message: "OneRoster CSV package ZIP archive could not be written.",
-      }),
-    ]);
-  }
+  return runSyncResult(
+    Effect.try({
+      try: () => zipSync(files),
+      catch: () => [
+        packageWriteDiagnostic({
+          code: "write.zip_failed",
+          message: "OneRoster CSV package ZIP archive could not be written.",
+        }),
+      ],
+    }),
+  );
 }
 
 /** Build complete manifest file modes from supplied data files and explicit overrides. */
@@ -279,7 +284,7 @@ export function createOneRosterManifestFileModes(
 
 /** Build manifest file modes from writable tables plus optional explicit overrides. */
 export function buildManifestFileModesFromTables(
-  tables: readonly OneRosterCsvWritableDataTable[],
+  tables: readonly Omit<OneRosterCsvWritableDataTable, "rows">[],
   overrides: OneRosterCsvWritablePackageInput["fileModes"] = {},
 ): OneRosterManifestFileModes {
   const fileModes = createAbsentManifestFileModes();
@@ -318,11 +323,15 @@ function applyManifestFileModeOverrides(
   }
 }
 
-function validateDirectPackageEntries(
-  entries: readonly ZipEntry[],
-): Result<readonly ZipEntry[], readonly OneRosterCsvPackageWriteDiagnostic[]> {
+/** Validate names and order direct file sources without reading their contents. */
+export function validateDirectPackageEntries<A>(
+  entries: readonly { readonly path: string; readonly bytes: A }[],
+): Result<
+  readonly { readonly path: OneRosterCsvFileName; readonly bytes: A }[],
+  readonly OneRosterCsvPackageWriteDiagnostic[]
+> {
   const diagnostics: OneRosterCsvPackageWriteDiagnostic[] = [];
-  const entriesByPath = new Map<OneRosterCsvFileName, ZipEntry>();
+  const entriesByPath = new Map<OneRosterCsvFileName, { path: OneRosterCsvFileName; bytes: A }>();
 
   for (const entry of entries) {
     const path = validateRootZipEntryPath(entry.path);
@@ -361,7 +370,7 @@ function validateDirectPackageEntries(
     return err(diagnostics);
   }
 
-  const orderedEntries: ZipEntry[] = [];
+  const orderedEntries: { path: OneRosterCsvFileName; bytes: A }[] = [];
 
   for (const fileName of oneRosterCsvFileNames) {
     const entry = entriesByPath.get(fileName);
@@ -440,10 +449,10 @@ function rawPackageWritableTables(
   const tables: OneRosterCsvWritableDataTable[] = [];
 
   for (const table of packageValue.tables) {
-    const rows = rawTableRows(table, diagnostics);
-
-    if (rows === undefined) {
-      continue;
+    const rows: Array<readonly string[]> = [];
+    for (const row of rawTableRows(table)) {
+      if (row._tag === "err") diagnostics.push(row.error);
+      else rows.push(row.value);
     }
 
     tables.push({
@@ -456,16 +465,12 @@ function rawPackageWritableTables(
   return tables;
 }
 
-function rawTableRows(
-  table: OneRosterCsvTable,
-  diagnostics: OneRosterCsvPackageWriteDiagnostic[],
-): ReadonlyArray<readonly string[]> | undefined {
-  const rows: Array<readonly string[]> = [table.header];
-  const initialDiagnosticCount = diagnostics.length;
-
+/** Check row widths as normalized cells are requested for export. */
+export function* rawTableRows(table: OneRosterCsvTable) {
+  yield ok(table.header);
   for (const row of table.rows) {
     if (row.values.length !== table.header.length) {
-      diagnostics.push(
+      yield err(
         packageWriteDiagnostic({
           code: "write.row_width_mismatch",
           message: "OneRoster CSV output rows must match the header width.",
@@ -478,15 +483,17 @@ function rawTableRows(
       continue;
     }
 
-    rows.push(row.values);
+    yield ok(row.values);
   }
-
-  return diagnostics.length > initialDiagnosticCount ? undefined : rows;
 }
 
-function validateWritableTablesAgainstManifest(
+/** Check table presence and mode independently of row encoding. */
+export function validateWritableTablesAgainstManifest(
   fileModes: OneRosterManifestFileModes,
-  tableByFileName: ReadonlyMap<OneRosterCsvDataFileName, OneRosterCsvWritableDataTable>,
+  tableByFileName: ReadonlyMap<
+    OneRosterCsvDataFileName,
+    Pick<OneRosterCsvWritableDataTable, "manifestMode">
+  >,
   diagnostics: OneRosterCsvPackageWriteDiagnostic[],
 ): void {
   for (const fileName of oneRosterCsvDataFileNames) {
@@ -535,7 +542,8 @@ function validateWritableTablesAgainstManifest(
   }
 }
 
-function packageWriteDiagnosticFromCsv(
+/** Attach the output filename to a CSV diagnostic. */
+export function packageWriteDiagnosticFromCsv(
   diagnostic: CsvWriteDiagnostic,
   fileName: OneRosterCsvFileName,
 ): OneRosterCsvPackageWriteDiagnostic {

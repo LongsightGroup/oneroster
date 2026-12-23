@@ -134,6 +134,75 @@ describe("OneRoster 1.2 OAuth client credentials", () => {
     expect(JSON.stringify(failedResult)).not.toContain("synthetic-secret");
   });
 
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, "60"])(
+    "rejects invalid expires_in %s without returning token data",
+    async (expiresIn) => {
+      const acquire = provider(new OAuthFetchHarness([tokenResponse({ expires_in: expiresIn })]));
+      const result = await acquire([], new AbortController().signal);
+      expect(result).toMatchObject({ _tag: "err", error: { code: "token_invalid" } });
+      expect(JSON.stringify(result)).not.toContain("synthetic-access-token");
+    },
+  );
+
+  it("accepts a case-insensitive bearer response with omitted scope and vendor fields", async () => {
+    const acquire = provider(
+      new OAuthFetchHarness([
+        tokenResponse({ token_type: "bEaReR", scope: undefined, vendor_id: 42 }),
+      ]),
+    );
+    expect((await acquire([], new AbortController().signal))._tag).toBe("ok");
+  });
+
+  it("releases failed acquisitions and caches only validated tokens", async () => {
+    const harness = new OAuthFetchHarness([
+      new Response("invalid JSON"),
+      tokenResponse({ scope: "scope.b" }),
+      tokenResponse(),
+    ]);
+    const acquire = provider(harness);
+    const signal = new AbortController().signal;
+    expect(await acquire(["scope.a"], signal)).toMatchObject({
+      _tag: "err",
+      error: { code: "token_invalid" },
+    });
+    expect(await acquire(["scope.a"], signal)).toMatchObject({
+      _tag: "err",
+      error: { code: "token_invalid" },
+    });
+    const success = await acquire(["scope.a"], signal);
+    expect(success._tag).toBe("ok");
+    expect(await acquire(["scope.a"], signal)).toEqual(success);
+    expect(harness.calls).toHaveLength(3);
+  });
+
+  it("interrupts an active token request and allows a fresh acquisition", async () => {
+    const controller = new AbortController();
+    const started = Promise.withResolvers<AbortSignal>();
+    const harness = new OAuthFetchHarness([tokenResponse()]);
+    const acquire = provider(harness, {
+      fetch: async (url, init) => {
+        if (controller.signal.aborted) return harness.fetch(url, init);
+        const signal = init?.signal;
+        if (!signal) throw new Error("Missing token request signal");
+        started.resolve(signal);
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener(
+            "abort",
+            () => reject(new DOMException("Cancelled", "AbortError")),
+            { once: true },
+          );
+        });
+      },
+    });
+    const pending = acquire([], controller.signal);
+    const requestSignal = await started.promise;
+    controller.abort();
+    expect(await pending).toMatchObject({ _tag: "err", error: { code: "cancelled" } });
+    expect(requestSignal.aborted).toBe(true);
+    expect((await acquire([], new AbortController().signal))._tag).toBe("ok");
+    expect(harness.calls).toHaveLength(1);
+  });
+
   it("rejects invalid provider configuration", () => {
     const result = createOneRosterV1p2OAuth2ClientCredentialsProvider({
       tokenEndpoint: "http://auth.example.test/oauth/token",

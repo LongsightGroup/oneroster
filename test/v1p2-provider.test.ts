@@ -250,6 +250,21 @@ describe("OneRoster 1.2 provider contracts", () => {
     expect(parseOneRosterV1p2StatusInfo(statusBody["imsx_StatusInfo"])._tag).toBe("ok");
   });
 
+  it("maps verifier exceptions to a safe provider failure", async () => {
+    const router = createOneRosterV1p2ProviderRouter({
+      services: resourceServices(),
+      authorize: async () => {
+        throw new Error("private verifier detail");
+      },
+    });
+    if (router._tag === "err") throw new Error("Expected provider router.");
+    const response = await router.value.handle(
+      new Request("https://api.example/ims/oneroster/resources/v1p2/resources"),
+    );
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("private verifier detail");
+  });
+
   it("authorizes before body parsing and maps route/query/service failures safely", async () => {
     let calls = 0;
     const unauthorizedRouter = createOneRosterV1p2ProviderRouter({
@@ -336,6 +351,27 @@ describe("OneRoster 1.2 provider contracts", () => {
       }),
     );
     expect(cancelled.status).toBe(499);
+  });
+
+  it("returns safe status responses for rejected handlers and unserializable results", async () => {
+    const router = createOneRosterV1p2ProviderRouter({
+      services: resourceServices({
+        getAllResources: async () => {
+          throw new Error("internal handler detail");
+        },
+        getResource: async () => ok(providerSingletonSuccess({ invalid: 1n })),
+      }),
+      authorize: authorizeWith(ok(providerPrincipal)),
+    });
+    if (router._tag === "err") throw new Error("Expected provider router.");
+    const root = "https://api.example/ims/oneroster/resources/v1p2/resources";
+    const responses = await Promise.all(
+      [root, root + "/example"].map((url) => router.value.handle(new Request(url))),
+    );
+    expect(responses.map((response) => response.status)).toEqual([500, 500]);
+    const bodies = await Promise.all(responses.map((response) => response.text()));
+    expect(bodies[0]).toEqual(bodies[1]);
+    expect(bodies.join("")).not.toContain("internal handler detail");
   });
 
   it("maps typed 422, 429, and 500 service failures without exposing path values", async () => {

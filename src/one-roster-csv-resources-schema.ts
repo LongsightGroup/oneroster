@@ -1,3 +1,4 @@
+import { csvVocabulary } from "./one-roster-csv-vocabulary.js";
 import type { OneRosterCsvResourcesFileName } from "./one-roster-csv-resources-types.js";
 
 /** Spec-defined headers for resources.csv in exact order. */
@@ -55,7 +56,7 @@ export const resourcesTableHeaders: Readonly<
 };
 
 /** OneRoster resources.csv roles vocabulary values. */
-export const resourceRoleValues = [
+export const resourceRoleValues = csvVocabulary([
   "administrator",
   "aide",
   "guardian",
@@ -64,7 +65,7 @@ export const resourceRoleValues = [
   "relative",
   "student",
   "teacher",
-] as const;
+]);
 
 /** OneRoster resources.csv importance vocabulary values. */
-export const resourceImportanceValues = ["primary", "secondary"] as const;
+export const resourceImportanceValues = csvVocabulary(["primary", "secondary"]);

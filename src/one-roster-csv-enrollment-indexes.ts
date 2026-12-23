@@ -24,11 +24,18 @@ export function classUserKey(classSourcedId: OneRosterGuid, userSourcedId: OneRo
 export function buildEnrollmentRelationshipIndexes(
   enrollments: readonly OneRosterEnrollmentRecord[],
 ): OneRosterEnrollmentRelationshipIndexes {
+  const builder = createEnrollmentIndexes();
+  for (const enrollment of enrollments) builder.add(enrollment);
+  return builder.indexes;
+}
+
+/** Add each enrollment to the relationship lookups as it is decoded. */
+export function createEnrollmentIndexes() {
   const enrollmentsByClassAndUser = new Map<string, OneRosterEnrollmentRecord[]>();
   const enrollmentsByClassSourcedId = new Map<OneRosterGuid, OneRosterEnrollmentRecord[]>();
   const enrollmentsByUserSourcedId = new Map<OneRosterGuid, OneRosterEnrollmentRecord[]>();
 
-  for (const enrollment of enrollments) {
+  function add(enrollment: OneRosterEnrollmentRecord) {
     appendIndexedMapValue(
       enrollmentsByClassAndUser,
       classUserKey(enrollment.classSourcedId, enrollment.userSourcedId),
@@ -39,8 +46,11 @@ export function buildEnrollmentRelationshipIndexes(
   }
 
   return {
-    enrollmentsByClassAndUser,
-    enrollmentsByClassSourcedId,
-    enrollmentsByUserSourcedId,
+    add,
+    indexes: {
+      enrollmentsByClassAndUser,
+      enrollmentsByClassSourcedId,
+      enrollmentsByUserSourcedId,
+    },
   };
 }

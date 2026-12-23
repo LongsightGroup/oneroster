@@ -55,12 +55,15 @@
     "docs:rest:check": "node tools/generate-rest-operation-docs.mjs --check",
     "rest:spec-check": "node tools/generate-v1p1-operation.mjs --refresh --check && pnpm run generate:v1p2-operation && pnpm run build && node tools/check-v1p2-openapi.mjs",
     "compatibility:v1p1": "pnpm run build && node tools/report-v1p1-v1p2-compatibility.mjs",
+    "csv:benchmark": "pnpm run build && node tools/benchmark-csv.mjs",
+    "csv:profile": "pnpm run build && node tools/profile-csv.mjs",
     "csv:rostering-cert-check": "pnpm run build && node tools/check-csv-rostering-conformance.mjs",
     "test": "vitest run --passWithNoTests",
-    "test:portability": "pnpm run build && pnpm exec vitest run test/v1p1-portability.test.ts test/v1p2-portability.test.ts && node tools/run-v1p1-portability.mjs && deno run --allow-read tools/run-v1p1-portability.mjs && node tools/run-v1p2-portability.mjs && deno run --allow-read tools/run-v1p2-portability.mjs",
+    "test:portability": "pnpm run build && pnpm exec vitest run test/v1p1-portability.test.ts test/v1p2-portability.test.ts && node tools/run-csv-portability.mjs && deno run --allow-read tools/run-csv-portability.mjs && node tools/run-v1p1-portability.mjs && deno run --allow-read tools/run-v1p1-portability.mjs && node tools/run-v1p2-portability.mjs && deno run --allow-read tools/run-v1p2-portability.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "effect": "^4.2.1",
     "fflate": "^0.8.4"
   },
   "devDependencies": {

@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import { readRestJson } from "../../rest/json.js";
+import { fromRestResult, runRestEffect } from "../../rest/effect.js";
 import { err, ok, type Result } from "../../result.js";
 import { parseOneRosterV1p2QueryParameters } from "../rest/query.js";
 import { oneRosterV1p2GeneratedRequestPayloadParsers } from "../rest/payload.generated.js";
@@ -107,44 +110,41 @@ async function routeRequest(
     hasAuthorizationHeader: request.headers.has("authorization"),
     ...(contentType === null ? {} : { contentType }),
   };
-  let authorized: Awaited<ReturnType<OneRosterV1p2ProviderAuthorize>>;
-  try {
-    authorized = await options.authorize(facts, request.signal);
-  } catch {
-    return responseForStatus(request.signal.aborted ? 499 : 500);
-  }
-  if (authorized._tag === "err") return responseForStatus(authorized.error.status);
-  if (request.signal.aborted) return responseForStatus(499);
+  const program = Effect.gen(function* () {
+    const authorized = yield* Effect.tryPromise({
+      try: () => options.authorize(facts, request.signal),
+      catch: () => 500,
+    });
+    if (authorized._tag === "err") return yield* Effect.fail(authorized.error.status);
 
-  const body = await parseRequestBody(request, operation.requestCodec);
-  if (body._tag === "err") return responseForStatus(request.signal.aborted ? 499 : 400);
-  const context: OneRosterV1p2ProviderRequestContext = {
-    ...facts,
-    principal: authorized.value,
-    signal: request.signal,
-  };
-  const input: OneRosterV1p2ProviderOperationInput = {
-    context,
-    ...(body.value === undefined ? {} : { body: body.value }),
-  };
-  let serviceResult: Awaited<ReturnType<typeof handler>>;
-  try {
-    serviceResult = await handler(input);
-  } catch {
-    return responseForStatus(request.signal.aborted ? 499 : 500);
-  }
-  if (serviceResult._tag === "err") return responseForStatus(serviceResult.error.status);
-  if (request.signal.aborted) return responseForStatus(499);
-  const wire = serializeOneRosterV1p2ProviderSuccess(
-    operation,
-    serviceResult.value,
-    query.value?.fields,
-  );
-  if (wire._tag === "err") return responseForStatus(wire.error.status);
-  return new Response(wire.value.body, {
-    status: wire.value.status,
-    headers: wire.value.headers,
+    const body = yield* parseRequestBody(request, operation.requestCodec);
+    const context: OneRosterV1p2ProviderRequestContext = {
+      ...facts,
+      principal: authorized.value,
+      signal: request.signal,
+    };
+    const input: OneRosterV1p2ProviderOperationInput = {
+      context,
+      ...(body === undefined ? {} : { body }),
+    };
+    const serviceResult = yield* Effect.tryPromise({
+      try: () => handler(input),
+      catch: () => 500,
+    });
+    if (serviceResult._tag === "err") return yield* Effect.fail(serviceResult.error.status);
+    const wire = yield* Effect.try({
+      try: () =>
+        serializeOneRosterV1p2ProviderSuccess(operation, serviceResult.value, query.value?.fields),
+      catch: () => 500,
+    });
+    if (wire._tag === "err") return yield* Effect.fail(wire.error.status);
+    return new Response(wire.value.body, {
+      status: wire.value.status,
+      headers: wire.value.headers,
+    });
   });
+  const result = await runRestEffect(program, request.signal, () => 499);
+  return result._tag === "err" ? responseForStatus(result.error) : result.value;
 }
 
 type PathMatch =
@@ -279,33 +279,17 @@ function parseRequestUrl(request: Request): URL | undefined {
   }
 }
 
-async function parseRequestBody(
+function parseRequestBody(
   request: Request,
   codec: string | undefined,
-): Promise<Result<unknown, undefined>> {
-  if (codec === undefined) return ok(undefined);
-  let text: string;
-  try {
-    text = await request.text();
-  } catch {
-    return err(undefined);
-  }
-  if (text.length === 0) return err(undefined);
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return err(undefined);
-  }
-  const parsed = parseBodyCodec(json, codec);
-  return parsed._tag === "err" ? err(undefined) : ok(parsed.value);
-}
-
-function parseBodyCodec(input: unknown, codec: string): Result<unknown, undefined> {
+): Effect.Effect<unknown, number> {
+  if (codec === undefined) return Effect.succeed(undefined);
   const parser = oneRosterV1p2GeneratedRequestPayloadParsers[codec];
-  if (parser === undefined) return err(undefined);
-  const result = parser(input);
-  return result._tag === "err" ? err(undefined) : ok(result.value);
+  if (parser === undefined) return Effect.fail(400);
+  return readRestJson(request).pipe(
+    Effect.flatMap((json) => fromRestResult(parser(json))),
+    Effect.mapError(() => 400),
+  );
 }
 
 function responseForStatus(status: number): Response {

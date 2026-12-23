@@ -1,18 +1,8 @@
-import { ok, type Result } from "../../result.js";
+import * as Schema from "effect/Schema";
+import type { Result } from "../../result.js";
 import type { OneRosterV1p2PayloadDiagnostic } from "./json-value.js";
-import {
-  optionalOneRosterV1p2Property,
-  parseOneRosterV1p2RecordAt,
-  rejectUnknownOneRosterV1p2Properties,
-  requireOneRosterV1p2Property,
-} from "./entity.js";
-import {
-  parseOneRosterV1p2ArrayAt,
-  parseOneRosterV1p2FixedTokenAt,
-  parseOneRosterV1p2LifecycleStatusAt,
-  parseOneRosterV1p2StringAt,
-} from "./primitive.js";
-
+import { fixedToken, payloadParser } from "./entity-schema.js";
+import { parseOneRosterV1p2LifecycleStatusAt } from "./primitive.js";
 import type { OneRosterV1p2LifecycleStatus } from "./primitive.js";
 export type { OneRosterV1p2LifecycleStatus } from "./primitive.js";
 
@@ -66,149 +56,46 @@ export function parseOneRosterV1p2LifecycleStatus(
   return parseOneRosterV1p2LifecycleStatusAt(input, path);
 }
 
-function parseCodeMinorFieldAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2StatusCodeMinorField, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") {
-    return record;
-  }
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set(["imsx_codeMinorFieldName", "imsx_codeMinorFieldValue"]),
-    path,
-  );
-  if (unknown._tag === "err") {
-    return unknown;
-  }
-  const name = requireOneRosterV1p2Property(
-    record.value,
-    "imsx_codeMinorFieldName",
-    path,
-    (value, nestedPath) => parseOneRosterV1p2StringAt(value, nestedPath),
-  );
-  if (name._tag === "err") {
-    return name;
-  }
-  const value = requireOneRosterV1p2Property(
-    record.value,
-    "imsx_codeMinorFieldValue",
-    path,
-    (raw, nestedPath) =>
-      parseOneRosterV1p2FixedTokenAt(raw, nestedPath, [
-        "fullsuccess",
-        "invalid_filter_field",
-        "invalid_selection_field",
-        "invaliddata",
-        "unauthorisedrequest",
-        "forbidden",
-        "server_busy",
-        "unknownobject",
-        "internal_server_error",
-        "deletefailure",
-        "invalid_sort_field",
-        "unsupported",
-      ] as const),
-  );
-  if (value._tag === "err") {
-    return value;
-  }
-  return ok({ imsx_codeMinorFieldName: name.value, imsx_codeMinorFieldValue: value.value });
-}
+const minorField = Schema.Struct({
+  imsx_codeMinorFieldName: Schema.NonEmptyString,
+  imsx_codeMinorFieldValue: fixedToken(
+    "fullsuccess",
+    "invalid_filter_field",
+    "invalid_selection_field",
+    "invaliddata",
+    "unauthorisedrequest",
+    "forbidden",
+    "server_busy",
+    "unknownobject",
+    "internal_server_error",
+    "deletefailure",
+    "invalid_sort_field",
+    "unsupported",
+  ),
+});
+const statusSchema = Schema.Struct({
+  imsx_codeMajor: fixedToken("success", "processing", "failure", "unsupported"),
+  imsx_severity: fixedToken("status", "warning", "error"),
+  imsx_description: Schema.optionalKey(Schema.NonEmptyString),
+  imsx_CodeMinor: Schema.optionalKey(
+    Schema.Struct({ imsx_codeMinorField: Schema.Array(minorField).check(Schema.isNonEmpty()) }),
+  ),
+});
+const decodeStatus = payloadParser(statusSchema);
+const decodeHttpStatus = payloadParser(
+  Schema.Union([Schema.Struct({ imsx_StatusInfo: statusSchema }), statusSchema]),
+);
 
-function parseCodeMinorAt(
-  input: unknown,
-  path: string,
-): Result<OneRosterV1p2StatusCodeMinor, Diagnostics> {
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") {
-    return record;
-  }
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set(["imsx_codeMinorField"]),
-    path,
-  );
-  if (unknown._tag === "err") {
-    return unknown;
-  }
-  const fields = requireOneRosterV1p2Property(
-    record.value,
-    "imsx_codeMinorField",
-    path,
-    (raw, nestedPath) => parseOneRosterV1p2ArrayAt(raw, nestedPath, parseCodeMinorFieldAt, 1),
-  );
-  if (fields._tag === "err") {
-    return fields;
-  }
-  return ok({ imsx_codeMinorField: fields.value });
+/** HTTP failures may carry a provider status envelope or a bare status object. */
+export function readHttpStatusInfo(input: unknown): OneRosterV1p2StatusInfo | undefined {
+  const decoded = decodeHttpStatus(input, "$");
+  if (decoded._tag === "err") return undefined;
+  return "imsx_StatusInfo" in decoded.value ? decoded.value.imsx_StatusInfo : decoded.value;
 }
 
 /** Parse an `imsx_StatusInfo` payload from an unknown JSON value. */
 export function parseOneRosterV1p2StatusInfo(
   input: unknown,
 ): Result<OneRosterV1p2StatusInfo, Diagnostics> {
-  const path = "$.imsx_StatusInfo";
-  const record = parseOneRosterV1p2RecordAt(input, path);
-  if (record._tag === "err") {
-    return record;
-  }
-  const unknown = rejectUnknownOneRosterV1p2Properties(
-    record.value,
-    new Set(["imsx_codeMajor", "imsx_severity", "imsx_description", "imsx_CodeMinor"]),
-    path,
-  );
-  if (unknown._tag === "err") {
-    return unknown;
-  }
-  const major = requireOneRosterV1p2Property(
-    record.value,
-    "imsx_codeMajor",
-    path,
-    (raw, nestedPath) =>
-      parseOneRosterV1p2FixedTokenAt(raw, nestedPath, [
-        "success",
-        "processing",
-        "failure",
-        "unsupported",
-      ] as const),
-  );
-  if (major._tag === "err") {
-    return major;
-  }
-  const severity = requireOneRosterV1p2Property(
-    record.value,
-    "imsx_severity",
-    path,
-    (raw, nestedPath) =>
-      parseOneRosterV1p2FixedTokenAt(raw, nestedPath, ["status", "warning", "error"] as const),
-  );
-  if (severity._tag === "err") {
-    return severity;
-  }
-  const description = optionalOneRosterV1p2Property(
-    record.value,
-    "imsx_description",
-    path,
-    (raw, nestedPath) => parseOneRosterV1p2StringAt(raw, nestedPath),
-  );
-  if (description._tag === "err") {
-    return description;
-  }
-  const minor = optionalOneRosterV1p2Property(
-    record.value,
-    "imsx_CodeMinor",
-    path,
-    (raw, nestedPath) => parseCodeMinorAt(raw, nestedPath),
-  );
-  if (minor._tag === "err") {
-    return minor;
-  }
-  return ok({
-    imsx_codeMajor: major.value,
-    imsx_severity: severity.value,
-    ...(description.value === undefined ? {} : { imsx_description: description.value }),
-    ...(minor.value === undefined ? {} : { imsx_CodeMinor: minor.value }),
-  });
+  return decodeStatus(input, "$.imsx_StatusInfo");
 }

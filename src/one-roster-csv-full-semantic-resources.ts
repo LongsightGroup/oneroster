@@ -1,6 +1,6 @@
 import type { OneRosterCsvFullSemanticContext } from "./one-roster-csv-full-semantic-context.js";
 import {
-  addSemanticDiagnostic,
+  type SemanticDiagnosticInput,
   shouldValidateSemanticRecord,
 } from "./one-roster-csv-full-semantic-diagnostic.js";
 import {
@@ -8,54 +8,60 @@ import {
   hasUserResourceEnrollmentTargets,
   validateSemanticClassUserEnrollment,
 } from "./one-roster-csv-full-semantic-policies.js";
-import { runSemanticRowRules } from "./one-roster-csv-full-semantic-rules.js";
+import { checkSemanticRows, type SemanticRule } from "./one-roster-csv-full-semantic-rules.js";
 
-/** Validate resources semantics that require typed resources and rostering records. */
-export function validateOneRosterCsvFullResourcesSemantics(
+/** Resources checks in diagnostic order. */
+export const resourcesSemanticRules: readonly SemanticRule[] = [
+  { files: ["userResources.csv", "classes.csv"], validate: validateUserResourceClassOrgs },
+  {
+    files: ["userResources.csv", "users.csv", "classes.csv", "enrollments.csv"],
+    validate: validateUserResourceEnrollmentMembership,
+  },
+  {
+    files: ["userResources.csv", "resources.csv", "users.csv", "roles.csv", "enrollments.csv"],
+    validate: validateUserResourceRoles,
+  },
+];
+
+function* validateUserResourceClassOrgs(
   context: OneRosterCsvFullSemanticContext,
-): void {
-  validateUserResourceClassOrgs(context);
-  validateUserResourceEnrollmentMembership(context);
-  validateUserResourceRoles(context);
-}
+): Iterable<SemanticDiagnosticInput> {
+  yield* checkSemanticRows(context, {
+    records: context.packageValue.resourcesPackage.userResources,
+    when: (userResource) =>
+      userResource.classSourcedId !== undefined && userResource.orgSourcedId !== undefined,
+    satisfies: (userResource, ctx) => {
+      const classSourcedId = userResource.classSourcedId;
+      const orgSourcedId = userResource.orgSourcedId;
 
-function validateUserResourceClassOrgs(context: OneRosterCsvFullSemanticContext): void {
-  runSemanticRowRules(context, [
-    {
-      records: context.packageValue.resourcesPackage.userResources,
-      when: (userResource) =>
-        userResource.classSourcedId !== undefined && userResource.orgSourcedId !== undefined,
-      satisfies: (userResource, ctx) => {
-        const classSourcedId = userResource.classSourcedId;
-        const orgSourcedId = userResource.orgSourcedId;
+      if (classSourcedId === undefined || orgSourcedId === undefined) {
+        return true;
+      }
 
-        if (classSourcedId === undefined || orgSourcedId === undefined) {
-          return true;
-        }
-
-        const classRecord = ctx.rosteringIndexes.classesBySourcedId.get(classSourcedId);
-        return classRecord === undefined || classRecord.schoolSourcedId === orgSourcedId;
-      },
-      diagnostic: (userResource) => ({
-        code: "semantic.user_resource_class_org_mismatch",
-        message: "OneRoster userResource orgSourcedId must match the referenced class school.",
-        fileName: "userResources.csv",
-        rowNumber: userResource.rowNumber,
-        field: "orgSourcedId",
-        expected: "classes.schoolSourcedId",
-        actual: "mismatch",
-      }),
+      const classRecord = ctx.rosteringIndexes.classesBySourcedId.get(classSourcedId);
+      return classRecord === undefined || classRecord.schoolSourcedId === orgSourcedId;
     },
-  ]);
+    diagnostic: (userResource) => ({
+      code: "semantic.user_resource_class_org_mismatch",
+      message: "OneRoster userResource orgSourcedId must match the referenced class school.",
+      fileName: "userResources.csv",
+      rowNumber: userResource.rowNumber,
+      field: "orgSourcedId",
+      expected: "classes.schoolSourcedId",
+      actual: "mismatch",
+    }),
+  });
 }
 
-function validateUserResourceEnrollmentMembership(context: OneRosterCsvFullSemanticContext): void {
+function* validateUserResourceEnrollmentMembership(
+  context: OneRosterCsvFullSemanticContext,
+): Iterable<SemanticDiagnosticInput> {
   for (const userResource of context.packageValue.resourcesPackage.userResources) {
     if (userResource.classSourcedId === undefined) {
       continue;
     }
 
-    validateSemanticClassUserEnrollment(context, {
+    yield* validateSemanticClassUserEnrollment(context, {
       record: userResource,
       classSourcedId: userResource.classSourcedId,
       userSourcedId: userResource.userSourcedId,
@@ -72,7 +78,9 @@ function validateUserResourceEnrollmentMembership(context: OneRosterCsvFullSeman
   }
 }
 
-function validateUserResourceRoles(context: OneRosterCsvFullSemanticContext): void {
+function* validateUserResourceRoles(
+  context: OneRosterCsvFullSemanticContext,
+): Iterable<SemanticDiagnosticInput> {
   for (const userResource of context.packageValue.resourcesPackage.userResources) {
     if (!shouldValidateSemanticRecord(context, userResource)) {
       continue;
@@ -94,7 +102,7 @@ function validateUserResourceRoles(context: OneRosterCsvFullSemanticContext): vo
       continue;
     }
 
-    addSemanticDiagnostic(context, {
+    yield {
       code: "semantic.resource_role_mismatch",
       message: "OneRoster userResource user must have one of the resource roles.",
       fileName: "userResources.csv",
@@ -102,6 +110,6 @@ function validateUserResourceRoles(context: OneRosterCsvFullSemanticContext): vo
       field: "resourceSourcedId",
       expected: "resources.roles matching user role evidence",
       actual: "no matching role",
-    });
+    };
   }
 }

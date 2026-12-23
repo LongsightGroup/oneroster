@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseOneRosterRestRetryAfter,
   parseOneRosterRestRetryPolicy,
-  scheduleOneRosterRestRetry,
+  oneRosterRestRetryDelay,
   type OneRosterRestRetryPolicy,
 } from "../src/rest/retry.js";
 
@@ -19,10 +19,7 @@ function retryPolicy(
   };
 }
 
-function scheduleInput(
-  policy: OneRosterRestRetryPolicy | undefined,
-  signal = new AbortController().signal,
-) {
+function scheduleInput(policy: OneRosterRestRetryPolicy | undefined) {
   return {
     policy,
     method: "GET",
@@ -30,7 +27,6 @@ function scheduleInput(
     startedAtMilliseconds: 0,
     retryAfterMilliseconds: undefined,
     clock: { nowMilliseconds: () => 0 },
-    signal,
   };
 }
 
@@ -47,61 +43,49 @@ describe("OneRoster REST retry mechanics", () => {
     ).toEqual({ _tag: "err", error: "invalid_retry_policy" });
   });
 
-  it("stops when retry is disabled, unsafe, or exhausted", async () => {
-    expect(await scheduleOneRosterRestRetry(scheduleInput(undefined))).toBe("stop");
+  it("stops when retry is disabled, unsafe, or exhausted", () => {
+    expect(oneRosterRestRetryDelay(scheduleInput(undefined))).toBeUndefined();
     expect(
-      await scheduleOneRosterRestRetry({ ...scheduleInput(retryPolicy()), method: "POST" }),
-    ).toBe("stop");
-    expect(await scheduleOneRosterRestRetry({ ...scheduleInput(retryPolicy()), attempt: 3 })).toBe(
-      "stop",
-    );
+      oneRosterRestRetryDelay({ ...scheduleInput(retryPolicy()), method: "POST" }),
+    ).toBeUndefined();
+    expect(
+      oneRosterRestRetryDelay({ ...scheduleInput(retryPolicy()), attempt: 3 }),
+    ).toBeUndefined();
   });
 
-  it("passes attempt and Retry-After context to the configured backoff", async () => {
+  it("passes attempt and Retry-After context to the configured backoff", () => {
     let received: unknown;
-    const result = await scheduleOneRosterRestRetry({
+    const result = oneRosterRestRetryDelay({
       ...scheduleInput(
         retryPolicy((context) => {
           received = context;
-          return 0;
+          return 125;
         }),
       ),
       attempt: 2,
       retryAfterMilliseconds: 250,
     });
-    expect(result).toBe("retry");
+    expect(result).toBe(125);
     expect(received).toEqual({ attempt: 2, retryAfterMilliseconds: 250 });
   });
 
-  it("stops for elapsed-time exhaustion and invalid backoff results", async () => {
+  it("stops for elapsed-time exhaustion and invalid backoff results", () => {
     expect(
-      await scheduleOneRosterRestRetry({
+      oneRosterRestRetryDelay({
         ...scheduleInput(retryPolicy(() => 10)),
         clock: { nowMilliseconds: () => 995 },
       }),
-    ).toBe("stop");
-    expect(await scheduleOneRosterRestRetry(scheduleInput(retryPolicy(() => -1)))).toBe("stop");
+    ).toBeUndefined();
+    expect(oneRosterRestRetryDelay(scheduleInput(retryPolicy(() => -1)))).toBeUndefined();
     expect(
-      await scheduleOneRosterRestRetry(
+      oneRosterRestRetryDelay(
         scheduleInput(
           retryPolicy(() => {
             throw new Error("synthetic backoff failure");
           }),
         ),
       ),
-    ).toBe("stop");
-  });
-
-  it("cancels an active backoff wait", async () => {
-    const controller = new AbortController();
-    const pending = scheduleOneRosterRestRetry(
-      scheduleInput(
-        retryPolicy(() => 100),
-        controller.signal,
-      ),
-    );
-    queueMicrotask(() => controller.abort());
-    expect(await pending).toBe("cancelled");
+    ).toBeUndefined();
   });
 
   it("parses Retry-After delta seconds and HTTP dates", () => {

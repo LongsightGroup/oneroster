@@ -78,3 +78,6 @@ export type OneRosterCsvResourcesReferenceIndexes = {
   readonly courseResourcesBySourcedId: ReadonlyMap<OneRosterGuid, OneRosterCourseResourceRecord>;
   readonly userResourcesBySourcedId: ReadonlyMap<OneRosterGuid, OneRosterUserResourceRecord>;
 };
+
+/** Typed record collections for the resources profile. */
+export type ResourcesPackageRecords = Omit<OneRosterCsvResourcesPackage, "rosteringPackage">;

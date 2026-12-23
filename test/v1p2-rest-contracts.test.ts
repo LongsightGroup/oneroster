@@ -213,6 +213,164 @@ describe("OneRoster 1.2 REST contracts", () => {
     expect(parseOneRosterV1p2User({ ...user, unexpected: "value" })._tag).toBe("err");
   });
 
+  it.each([
+    { fields: { roles: [] }, code: "payload.invalid_value", path: "$.roles" },
+    { fields: { roles: [{}] }, code: "payload.missing_property", path: "$.roles[0].roleType" },
+    {
+      fields: { roles: [{ ...user.roles[0], org: { ...orgReference, href: "relative" } }] },
+      code: "payload.invalid_format",
+      path: "$.roles[0].org.href",
+    },
+    { fields: { email: undefined }, code: "payload.invalid_type", path: "$.email" },
+    {
+      fields: { givenName: "", "vendor.field": 1 },
+      code: "payload.unknown_property",
+      path: '$["vendor.field"]',
+    },
+    {
+      fields: { metadata: { list: [Infinity] } },
+      code: "payload.invalid_value",
+      path: "$.metadata.list[0]",
+    },
+  ])("returns the first safe diagnostic at $path", ({ fields, code, path }) => {
+    const parsed = parseOneRosterV1p2User({ ...user, ...fields });
+    expect(parsed).toMatchObject({ _tag: "err", error: [{ code, path }] });
+    expect(JSON.stringify(parsed)).not.toContain("Learner");
+  });
+
+  it("validates credentials inside profiles without echoing rejected data", () => {
+    const parsed = parseOneRosterV1p2User({
+      ...user,
+      userProfiles: [
+        {
+          profileId: "urn:example:profile",
+          profileType: "example",
+          vendorId: "vendor",
+          credentials: [
+            { type: "example", username: "example", password: { detail: "private value" } },
+          ],
+        },
+      ],
+    });
+    expect(parsed).toMatchObject({
+      _tag: "err",
+      error: [
+        {
+          code: "payload.invalid_type",
+          path: "$.userProfiles[0].credentials[0].password",
+        },
+      ],
+    });
+    expect(JSON.stringify(parsed)).not.toContain("private value");
+  });
+
+  it("normalizes timestamps and preserves valid extension values on a rostering entity", () => {
+    const parsed = parseOneRosterV1p2Org({
+      ...org,
+      type: "ext:campus",
+      dateLastModified: "2025-01-01T00:00:00+00:00",
+      children: [orgReference],
+    });
+    expect(parsed).toEqual({
+      _tag: "ok",
+      value: {
+        ...org,
+        type: "ext:campus",
+        dateLastModified: "2025-01-01T00:00:00.000Z",
+        children: [orgReference],
+      },
+    });
+  });
+
+  it("keeps zero weights, score bounds and nested scores distinct from absent values", () => {
+    expect(parseOneRosterV1p2Category({ ...category, weight: 0 })).toMatchObject({
+      _tag: "ok",
+      value: { weight: 0 },
+    });
+    expect(
+      parseOneRosterV1p2LineItem({ ...lineItem, resultValueMin: 0, resultValueMax: 100 }),
+    ).toMatchObject({
+      _tag: "ok",
+      value: { resultValueMin: 0, resultValueMax: 100 },
+    });
+    const learningObjectiveSet = [
+      {
+        source: "/vendor1",
+        learningObjectiveResults: [
+          { learningObjectiveId: "objective-A", score: 0 },
+          { learningObjectiveId: "objective-B", textScore: "pending" },
+        ],
+      },
+    ];
+    const parsed = parseOneRosterV1p2Result({ ...result, score: 0, learningObjectiveSet });
+    if (parsed._tag === "err") throw new Error("Expected a valid result.");
+    expect(parsed.value.score).toBe(0);
+    expect(parsed.value.learningObjectiveSet).toEqual(learningObjectiveSet);
+  });
+
+  it("reports the exact field for malformed mappings and non-finite scores", () => {
+    expect(parseOneRosterV1p2ScoreScale({ ...scoreScale, scoreScaleValue: [] })).toMatchObject({
+      _tag: "err",
+      error: [{ code: "payload.invalid_value", path: "$.scoreScaleValue" }],
+    });
+    expect(
+      parseOneRosterV1p2ScoreScale({
+        ...scoreScale,
+        scoreScaleValue: [...scoreScale.scoreScaleValue, { itemValueLHS: "1" }],
+      }),
+    ).toMatchObject({
+      _tag: "err",
+      error: [{ code: "payload.missing_property", path: "$.scoreScaleValue[1].itemValueRHS" }],
+    });
+    expect(
+      parseOneRosterV1p2Result({
+        ...result,
+        learningObjectiveSet: [
+          {
+            source: "case",
+            learningObjectiveResults: [{ learningObjectiveId: "obj", score: Infinity }],
+          },
+        ],
+      }),
+    ).toMatchObject({
+      _tag: "err",
+      error: [
+        {
+          code: "payload.invalid_type",
+          path: "$.learningObjectiveSet[0].learningObjectiveResults[0].score",
+        },
+      ],
+    });
+  });
+
+  it("distinguishes gradebook objective sources from role extension tokens", () => {
+    expect(
+      parseOneRosterV1p2LineItem({
+        ...lineItem,
+        learningObjectiveSet: [{ source: "ext:vendor", learningObjectiveIds: ["id"] }],
+      }),
+    ).toMatchObject({
+      _tag: "err",
+      error: [
+        {
+          code: "payload.invalid_value",
+          path: "$.learningObjectiveSet[0].source",
+          message: "The learning-objective source is not valid.",
+        },
+      ],
+    });
+    expect(
+      parseOneRosterV1p2Resource({ ...resource, roles: ["student", "ext:vendor"] }),
+    ).toMatchObject({ _tag: "ok", value: { roles: ["student", "ext:vendor"] } });
+    expect(parseOneRosterV1p2Resource({ ...resource, roles: ["student", "vendor"] })).toMatchObject(
+      { _tag: "err", error: [{ code: "payload.invalid_value", path: "$.roles[1]" }] },
+    );
+    expect(parseOneRosterV1p2Resource({ ...resource, importance: "ext:vendor" })).toMatchObject({
+      _tag: "err",
+      error: [{ code: "payload.invalid_value", path: "$.importance" }],
+    });
+  });
+
   it("contains unique official operation IDs and method/path pairs", () => {
     expect(oneRosterV1p2Operations.length).toBe(81);
     expect(new Set(oneRosterV1p2Operations.map((operation) => operation.operationId)).size).toBe(

@@ -197,6 +197,84 @@ describe("OneRoster CSV public helper APIs", () => {
     ).toThrow("metadata.*");
   });
 
+  it.each(["bulk", "delta"] as const)(
+    "round trips every %s table through the same record codecs",
+    (mode) => {
+      const validated = validFullPackage(mode);
+      const records = recordCollectionsFromValidated(validated);
+      const entries = expectPackageWriteOk(
+        oneRoster.writeOneRosterCsvFullPackageEntriesFromRecords(records, { lineEnding: "\r\n" }),
+      );
+      const reparsed = expectValidatedFullOk(
+        oneRoster.parseAndValidateOneRosterCsvFullEntries(entries, { referenceMode: "allRows" }),
+      );
+      expect(recordCollectionsFromValidated(reparsed)).toStrictEqual(records);
+    },
+  );
+
+  it("preserves false, zero, quoted text and metadata across record and package writers", () => {
+    const { gradebookPackage } = validFullPackage("delta").fullPackage;
+    const score = oneRoster.parseOneRosterFloat("0");
+    if (score === undefined) throw new Error("Expected a valid zero score.");
+    const result = {
+      ...onlyRecord(gradebookPackage.results),
+      score,
+      late: false,
+      comment: 'Ready, "now"',
+      textScore: undefined,
+      metadata: { "metadata.note": "a,b" },
+    };
+    const projected = oneRoster.oneRosterRecordToCsvObject("results.csv", result);
+    expect(projected).toMatchObject({
+      score: "0",
+      late: "false",
+      comment: result.comment,
+      textScore: "",
+      "metadata.note": "a,b",
+    });
+    const entries = expectPackageWriteOk(
+      oneRoster.writeOneRosterCsvFullPackageEntriesFromRecords({ results: [result] }),
+    );
+    const raw = expectOk(oneRoster.parseOneRosterCsvPackageEntries(entries));
+    expect(onlyRecord(onlyRecord(raw.tables).rows).valuesByHeader).toEqual(projected);
+    expect(
+      onlyRecord(expectOk(oneRoster.parseOneRosterCsvFullPackage(raw)).gradebookPackage.results),
+    ).toStrictEqual(result);
+  });
+
+  it("reports invalid record fields without leaking values or returning partial tables", () => {
+    const { rosteringPackage } = validFullPackage("bulk").fullPackage;
+    const user = recordBySourcedId(rosteringPackage.users, "user-1");
+    const badClass = {
+      ...onlyRecord(rosteringPackage.classes),
+      subjects: ["private", "extra"],
+      subjectCodes: ["one"],
+    };
+    const errors = expectPackageWriteErr(
+      oneRoster.writeOneRosterCsvFullPackageEntriesFromRecords({
+        classes: [badClass],
+        users: [
+          user,
+          { ...user, rowNumber: 4, userIds: ["private"] },
+          { ...user, rowNumber: 5, grades: ["private,extra"] },
+          { ...user, rowNumber: 6, username: "" },
+        ],
+      }),
+    );
+    expect(
+      errors.map(({ code, fileName, rowNumber, field }) => [code, fileName, rowNumber, field]),
+    ).toEqual([
+      ["write.invalid_record", "classes.csv", 2, "subjectCodes"],
+      ["write.invalid_record", "users.csv", 4, "userIds"],
+      ["write.invalid_record", "users.csv", 5, "grades"],
+      ["write.invalid_record", "users.csv", 6, "username"],
+    ]);
+    expect(JSON.stringify(errors)).not.toContain("private");
+    expect(() => oneRoster.oneRosterRecordToCsvCells("classes.csv", badClass)).toThrow(
+      "does not match its table schema",
+    );
+  });
+
   it("writes a full package directly from typed record collections", () => {
     const validated = validFullPackage("bulk");
     const recordCollections = recordCollectionsFromValidated(validated);
